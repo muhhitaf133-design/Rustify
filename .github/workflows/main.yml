@@ -17,22 +17,20 @@ jobs:
 
       - name: Auto-extract latest project ZIP or flatten subfolder
         run: |
-          if [ ! -f "scripts/configure_android.py" ]; then
-            ZIP_FILE=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n 1 || true)
-            if [ -n "$ZIP_FILE" ]; then
-              echo "Menemukan $ZIP_FILE, mengekstrak ke root..."
-              unzip -o "$ZIP_FILE" -x ".github/*"
-            else
-              FOUND=$(find . -maxdepth 3 -path "*/scripts/configure_android.py" | head -n 1 || true)
-              if [ -n "$FOUND" ]; then
-                SUBDIR=$(dirname "$(dirname "$FOUND")")
-                echo "Memindahkan isi dari subfolder $SUBDIR ke root..."
-                cp -rn "$SUBDIR"/* . || true
-              fi
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Menemukan arsip terbaru $ZIP_FILE, mengekstrak ke root..."
+            unzip -o "$ZIP_FILE" -x ".github/*"
+          elif [ ! -f "scripts/configure_android.py" ]; then
+            FOUND=$(find . -maxdepth 3 -path "*/scripts/configure_android.py" | head -n 1 || true)
+            if [ -n "$FOUND" ]; then
+              SUBDIR=$(dirname "$(dirname "$FOUND")")
+              echo "Memindahkan isi dari subfolder $SUBDIR ke root..."
+              cp -rn "$SUBDIR"/* . || true
             fi
           fi
           if [ ! -f "scripts/configure_android.py" ] || [ ! -f "pubspec.yaml" ]; then
-            echo "ERROR: File proyek belum ada di repository! Pastikan file rustify-ytm-android-v5.1-fix.zip sudah di-upload ke halaman utama repo."
+            echo "ERROR: File proyek belum ada di repository! Pastikan file rustify-ytm-android-v5.4-fix.zip sudah di-upload ke halaman utama repo."
             ls -la
             exit 1
           fi
@@ -97,7 +95,7 @@ jobs:
             flutter create --platforms=android --org com.fatzreal --project-name ytm_rust_player .
           fi
 
-      - name: Configure AndroidManifest, Rustify Icons, Kotlin Services & Gradle
+      - name: Configure AndroidManifest, Rustify Icons, Keystore, Kotlin Services & Gradle
         run: python3 scripts/configure_android.py
 
       - name: Get Flutter dependencies
