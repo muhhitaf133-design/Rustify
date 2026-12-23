@@ -37,13 +37,478 @@ jobs:
             exit 1
           fi
 
-      - name: Auto-patch Rust Android bindgen & Flutter 3.29 compatibility
+      - name: Auto-patch Rust Android bindgen, YouTube Stream Resolver & Flutter 3.29
         run: |
           if ! grep -q "rquickjs-sys" rust/Cargo.toml; then
             printf '\n[target.\047cfg(target_os = "android")\047.dependencies]\nrquickjs-sys = { version = "0.9", features = ["bindgen"] }\n' >> rust/Cargo.toml
           fi
           sed -i 's/activeThumbColor:/activeColor:/g' lib/screens/equalizer_screen.dart
           mkdir -p lib/src/rust
+
+          cat << 'RUST_EOF' > rust/src/api/youtube.rs
+          use anyhow::{anyhow, Context, Result};
+          use rustypipe::client::RustyPipe;
+          use rustypipe::model::TrackItem;
+          use serde_json::{json, Map, Value};
+          use std::sync::OnceLock;
+          use std::time::Duration;
+
+          static CLIENT: OnceLock<RustyPipe> = OnceLock::new();
+
+          #[derive(Debug, Clone)]
+          pub struct SongItem {
+              pub id: String,
+              pub title: String,
+              pub artist: String,
+              pub album: Option<String>,
+              pub thumbnail_url: String,
+              pub duration_secs: u32,
+          }
+
+          #[derive(Debug, Clone)]
+          pub struct AudioStreamInfo {
+              pub url: String,
+              pub mime: String,
+              pub bitrate: u32,
+              pub extension: String,
+              pub user_agent: String,
+          }
+
+          #[derive(Debug, Clone)]
+          pub struct PlaylistResult {
+              pub name: String,
+              pub tracks: Vec<SongItem>,
+          }
+
+          struct InnertubeClientCfg {
+              label: &'static str,
+              client_name: &'static str,
+              client_version: &'static str,
+              header_client_name: &'static str,
+              user_agent: &'static str,
+              device_make: Option<&'static str>,
+              device_model: Option<&'static str>,
+              os_name: &'static str,
+              os_version: &'static str,
+              android_sdk: Option<u32>,
+              embed_url: Option<&'static str>,
+          }
+
+          const INNERTUBE_CLIENTS: &[InnertubeClientCfg] = &[
+              InnertubeClientCfg {
+                  label: "ANDROID_VR_161",
+                  client_name: "ANDROID_VR",
+                  client_version: "1.61.48",
+                  header_client_name: "28",
+                  user_agent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                  device_make: Some("Oculus"),
+                  device_model: Some("Quest 3"),
+                  os_name: "Android",
+                  os_version: "12L",
+                  android_sdk: Some(32),
+                  embed_url: None,
+              },
+              InnertubeClientCfg {
+                  label: "ANDROID_VR_143",
+                  client_name: "ANDROID_VR",
+                  client_version: "1.43.32",
+                  header_client_name: "28",
+                  user_agent: "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                  device_make: Some("Oculus"),
+                  device_model: Some("Quest"),
+                  os_name: "Android",
+                  os_version: "12",
+                  android_sdk: Some(32),
+                  embed_url: None,
+              },
+              InnertubeClientCfg {
+                  label: "IOS",
+                  client_name: "IOS",
+                  client_version: "20.10.4",
+                  header_client_name: "5",
+                  user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                  device_make: Some("Apple"),
+                  device_model: Some("iPhone16,2"),
+                  os_name: "iPhone",
+                  os_version: "18.3.2.22D82",
+                  android_sdk: None,
+                  embed_url: None,
+              },
+              InnertubeClientCfg {
+                  label: "TV_EMBED",
+                  client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                  client_version: "2.0",
+                  header_client_name: "85",
+                  user_agent: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                  device_make: None,
+                  device_model: None,
+                  os_name: "Linux",
+                  os_version: "",
+                  android_sdk: None,
+                  embed_url: Some("https://www.youtube.com/"),
+              },
+              InnertubeClientCfg {
+                  label: "ANDROID_MUSIC",
+                  client_name: "ANDROID_MUSIC",
+                  client_version: "8.05.51",
+                  header_client_name: "21",
+                  user_agent: "com.google.android.apps.youtube.music/8.05.51 (Linux; U; Android 14; Pixel 8) gzip",
+                  device_make: Some("Google"),
+                  device_model: Some("Pixel 8"),
+                  os_name: "Android",
+                  os_version: "14",
+                  android_sdk: Some(34),
+                  embed_url: None,
+              },
+          ];
+
+          pub fn init_youtube_client(cache_dir: String) -> Result<()> {
+              if CLIENT.get().is_some() {
+                  return Ok(());
+              }
+              let rp = RustyPipe::builder()
+                  .storage_dir(cache_dir)
+                  .build()
+                  .context("Gagal menginisialisasi RustyPipe client")?;
+              let _ = CLIENT.set(rp);
+              Ok(())
+          }
+
+          pub(crate) fn get_client() -> Result<&'static RustyPipe> {
+              CLIENT
+                  .get()
+                  .ok_or_else(|| anyhow!("RustyPipe belum diinisialisasi. Panggil init_youtube_client dulu."))
+          }
+
+          pub(crate) fn map_track(track: TrackItem) -> SongItem {
+              let artist = if track.artists.is_empty() {
+                  "Unknown Artist".to_string()
+              } else {
+                  track
+                      .artists
+                      .into_iter()
+                      .map(|a| a.name)
+                      .collect::<Vec<_>>()
+                      .join(", ")
+              };
+
+              let thumbnail_url = track
+                  .cover
+                  .into_iter()
+                  .max_by_key(|c| c.width)
+                  .map(|c| c.url)
+                  .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", track.id));
+
+              SongItem {
+                  id: track.id,
+                  title: track.name,
+                  artist,
+                  album: track.album.map(|a| a.name),
+                  thumbnail_url,
+                  duration_secs: track.duration.unwrap_or(0),
+              }
+          }
+
+          pub async fn search_music(query: String) -> Result<Vec<SongItem>> {
+              let trimmed = query.trim();
+              if trimmed.is_empty() {
+                  return Ok(Vec::new());
+              }
+
+              let rp = get_client()?;
+              let results = rp
+                  .query()
+                  .music_search_tracks(trimmed)
+                  .await
+                  .context("Pencarian YouTube Music gagal")?;
+
+              let songs = results.items.items.into_iter().map(map_track).collect();
+              Ok(songs)
+          }
+
+          pub async fn get_search_suggestions(query: String) -> Result<Vec<String>> {
+              let trimmed = query.trim();
+              if trimmed.is_empty() {
+                  return Ok(Vec::new());
+              }
+
+              let rp = get_client()?;
+              let suggestions = rp
+                  .query()
+                  .search_suggestion(trimmed)
+                  .await
+                  .unwrap_or_default();
+              Ok(suggestions)
+          }
+
+          fn extension_from_mime(mime: &str) -> String {
+              if mime.contains("mp4") || mime.contains("m4a") {
+                  "m4a".to_string()
+              } else if mime.contains("webm") {
+                  "webm".to_string()
+              } else {
+                  "audio".to_string()
+              }
+          }
+
+          async fn probe_stream_url(http: &reqwest::Client, url: &str, user_agent: &str) -> Result<()> {
+              let resp = http
+                  .get(url)
+                  .header("User-Agent", user_agent)
+                  .header("Range", "bytes=0-1")
+                  .send()
+                  .await
+                  .context("koneksi probe gagal")?;
+
+              let status = resp.status();
+              if !(status.is_success() || status.as_u16() == 206) {
+                  return Err(anyhow!("HTTP {}", status.as_u16()));
+              }
+
+              if let Some(ct) = resp.headers().get("content-type") {
+                  if let Ok(ct_str) = ct.to_str() {
+                      if ct_str.contains("text/html") {
+                          return Err(anyhow!("respons HTML bukan audio"));
+                      }
+                  }
+              }
+              Ok(())
+          }
+
+          async fn try_innertube_client(
+              http: &reqwest::Client,
+              video_id: &str,
+              cfg: &InnertubeClientCfg,
+          ) -> Result<AudioStreamInfo> {
+              let mut client_obj = Map::new();
+              client_obj.insert("clientName".to_string(), json!(cfg.client_name));
+              client_obj.insert("clientVersion".to_string(), json!(cfg.client_version));
+              client_obj.insert("osName".to_string(), json!(cfg.os_name));
+              if !cfg.os_version.is_empty() {
+                  client_obj.insert("osVersion".to_string(), json!(cfg.os_version));
+              }
+              if let Some(make) = cfg.device_make {
+                  client_obj.insert("deviceMake".to_string(), json!(make));
+              }
+              if let Some(model) = cfg.device_model {
+                  client_obj.insert("deviceModel".to_string(), json!(model));
+              }
+              if let Some(sdk) = cfg.android_sdk {
+                  client_obj.insert("androidSdkVersion".to_string(), json!(sdk));
+              }
+              client_obj.insert("hl".to_string(), json!("en"));
+              client_obj.insert("gl".to_string(), json!("US"));
+
+              let mut context_obj = Map::new();
+              context_obj.insert("client".to_string(), Value::Object(client_obj));
+              if let Some(embed) = cfg.embed_url {
+                  context_obj.insert("thirdParty".to_string(), json!({ "embedUrl": embed }));
+              }
+
+              let payload = json!({
+                  "videoId": video_id,
+                  "context": Value::Object(context_obj),
+                  "contentCheckOk": true,
+                  "racyCheckOk": true
+              });
+
+              let resp = http
+                  .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
+                  .header("User-Agent", cfg.user_agent)
+                  .header("X-YouTube-Client-Name", cfg.header_client_name)
+                  .header("X-YouTube-Client-Version", cfg.client_version)
+                  .header("Origin", "https://www.youtube.com")
+                  .header("Content-Type", "application/json")
+                  .json(&payload)
+                  .send()
+                  .await
+                  .context("request Innertube gagal")?;
+
+              if !resp.status().is_success() {
+                  return Err(anyhow!("Innertube HTTP {}", resp.status().as_u16()));
+              }
+
+              let data: Value = resp.json().await.context("JSON Innertube tidak valid")?;
+              let play_status = data["playabilityStatus"]["status"].as_str().unwrap_or("");
+              if play_status != "OK" {
+                  let reason = data["playabilityStatus"]["reason"]
+                      .as_str()
+                      .unwrap_or(play_status);
+                  return Err(anyhow!("status {}", reason));
+              }
+
+              let mut candidates: Vec<(bool, bool, u32, String, String)> = Vec::new();
+              if let Some(formats) = data["streamingData"]["adaptiveFormats"].as_array() {
+                  for fmt in formats {
+                      let url = match fmt["url"].as_str() {
+                          Some(u) if !u.is_empty() => u,
+                          _ => continue,
+                      };
+                      let mime = fmt["mimeType"].as_str().unwrap_or("");
+                      if !mime.starts_with("audio/") {
+                          continue;
+                      }
+                      let bitrate = fmt["bitrate"].as_u64().unwrap_or(0) as u32;
+                      let is_mp4 = mime.contains("mp4") || mime.contains("m4a");
+                      let is_default_track = fmt["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true);
+                      candidates.push((
+                          is_default_track,
+                          is_mp4,
+                          bitrate,
+                          url.to_string(),
+                          mime.to_string(),
+                      ));
+                  }
+              }
+
+              if candidates.is_empty() {
+                  return Err(anyhow!("tidak ada direct audio URL"));
+              }
+
+              candidates.sort_by(|a, b| {
+                  b.0.cmp(&a.0)
+                      .then_with(|| b.1.cmp(&a.1))
+                      .then_with(|| b.2.cmp(&a.2))
+              });
+
+              let mut last_err = String::from("probe gagal");
+              for (_, _, bitrate, url, mime) in candidates.into_iter().take(4) {
+                  match probe_stream_url(http, &url, cfg.user_agent).await {
+                      Ok(()) => {
+                          let extension = extension_from_mime(&mime);
+                          return Ok(AudioStreamInfo {
+                              url,
+                              mime,
+                              bitrate,
+                              extension,
+                              user_agent: cfg.user_agent.to_string(),
+                          });
+                      }
+                      Err(e) => {
+                          last_err = e.to_string();
+                      }
+                  }
+              }
+
+              Err(anyhow!("{}", last_err))
+          }
+
+          pub async fn get_audio_stream(video_id: String) -> Result<AudioStreamInfo> {
+              let http = reqwest::Client::builder()
+                  .timeout(Duration::from_secs(10))
+                  .build()
+                  .context("Gagal membuat HTTP client")?;
+
+              let mut errors: Vec<String> = Vec::new();
+
+              for cfg in INNERTUBE_CLIENTS {
+                  match try_innertube_client(&http, &video_id, cfg).await {
+                      Ok(info) => return Ok(info),
+                      Err(err) => errors.push(format!("{}: {}", cfg.label, err)),
+                  }
+              }
+
+              if let Ok(rp) = get_client() {
+                  match rp.query().player(&video_id).await {
+                      Ok(player) if !player.audio_streams.is_empty() => {
+                          let mut streams = player.audio_streams;
+                          streams.sort_by(|a, b| {
+                              let a_mp4 = a.mime.contains("mp4") || a.mime.contains("m4a");
+                              let b_mp4 = b.mime.contains("mp4") || b.mime.contains("m4a");
+                              b_mp4.cmp(&a_mp4).then_with(|| b.bitrate.cmp(&a.bitrate))
+                          });
+
+                          let fallback_ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36";
+                          for s in streams.iter().take(3) {
+                              if probe_stream_url(&http, &s.url, fallback_ua).await.is_ok() {
+                                  return Ok(AudioStreamInfo {
+                                      url: s.url.clone(),
+                                      mime: s.mime.clone(),
+                                      bitrate: s.bitrate,
+                                      extension: extension_from_mime(&s.mime),
+                                      user_agent: fallback_ua.to_string(),
+                                  });
+                              }
+                          }
+                          errors.push("RustyPipe: semua stream ditolak (403)".to_string());
+                      }
+                      Ok(_) => errors.push("RustyPipe: stream kosong".to_string()),
+                      Err(e) => errors.push(format!("RustyPipe: {}", e)),
+                  }
+              }
+
+              Err(anyhow!(
+                  "Gagal menemukan stream audio yang bisa diputar ({})",
+                  errors.join(" | ")
+              ))
+          }
+
+          pub async fn get_playlist_tracks(playlist_input: String) -> Result<PlaylistResult> {
+              let playlist_id = extract_playlist_id(&playlist_input)
+                  .ok_or_else(|| anyhow!("ID atau URL playlist YouTube tidak valid"))?;
+
+              let rp = get_client()?;
+              let playlist = rp
+                  .query()
+                  .music_playlist(&playlist_id)
+                  .await
+                  .with_context(|| format!("Gagal memuat playlist {}", playlist_id))?;
+
+              let tracks = playlist.tracks.items.into_iter().map(map_track).collect();
+              Ok(PlaylistResult {
+                  name: playlist.name,
+                  tracks,
+              })
+          }
+
+          fn extract_playlist_id(input: &str) -> Option<String> {
+              let trimmed = input.trim();
+              if trimmed.is_empty() {
+                  return None;
+              }
+
+              if let Some(pos) = trimmed.find("list=") {
+                  let rest = &trimmed[pos + 5..];
+                  let id = rest.split('&').next().unwrap_or("").trim();
+                  if !id.is_empty() {
+                      return Some(id.to_string());
+                  }
+              }
+
+              if !trimmed.contains('/') && !trimmed.contains(' ') {
+                  return Some(trimmed.to_string());
+              }
+
+              None
+          }
+          RUST_EOF
+
+          python3 - << 'PY_EOF'
+          import re
+          from pathlib import Path
+
+          dl_path = Path("rust/src/api/downloader.rs")
+          dl_text = dl_path.read_text(encoding="utf-8")
+          dl_new, n1 = re.subn(
+              r'\.user_agent\("Mozilla/5\.0[^"]*"\)',
+              '.user_agent(stream_info.user_agent.as_str())',
+              dl_text,
+          )
+          assert n1 >= 1, "Failed to patch downloader.rs"
+          dl_path.write_text(dl_new, encoding="utf-8")
+
+          ah_path = Path("lib/services/audio_handler.dart")
+          ah_text = ah_path.read_text(encoding="utf-8")
+          ah_new, n2 = re.subn(
+              r"headers:\s*const\s*\{\s*'User-Agent':\s*'Mozilla/5\.0[^']*',\s*\}",
+              "headers: {'User-Agent': streamInfo.userAgent}",
+              ah_text,
+              flags=re.DOTALL,
+          )
+          assert n2 >= 1, "Failed to patch audio_handler.dart"
+          ah_path.write_text(ah_new, encoding="utf-8")
+          print("[OK] Patched youtube.rs, downloader.rs, and audio_handler.dart")
+          PY_EOF
           tail -n 5 rust/Cargo.toml
 
       - name: Install libclang for Android bindgen
