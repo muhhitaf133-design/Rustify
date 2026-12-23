@@ -32,7 +32,7 @@ jobs:
             fi
           fi
           if [ ! -f "scripts/configure_android.py" ] || [ ! -f "pubspec.yaml" ]; then
-            echo "ERROR: File proyek belum ada di repository! Pastikan file rustify-ytm-android-v5.zip sudah di-upload ke halaman utama repo."
+            echo "ERROR: File proyek belum ada di repository! Pastikan file rustify-ytm-android-v5.1-fix.zip sudah di-upload ke halaman utama repo."
             ls -la
             exit 1
           fi
