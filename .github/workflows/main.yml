@@ -37,23 +37,44 @@ jobs:
             exit 1
           fi
 
-      - name: Auto-patch Rust Android bindgen, YouTube Stream Resolver & Flutter 3.29
+      - name: Auto-patch Rust Android bindgen, Local Stream Proxy & Flutter 3.29
         run: |
           if ! grep -q "rquickjs-sys" rust/Cargo.toml; then
             printf '\n[target.\047cfg(target_os = "android")\047.dependencies]\nrquickjs-sys = { version = "0.9", features = ["bindgen"] }\n' >> rust/Cargo.toml
+          fi
+          if ! grep -q '"net"' rust/Cargo.toml; then
+            sed -i 's/"sync"]/"sync", "net"]/' rust/Cargo.toml
           fi
           sed -i 's/activeThumbColor:/activeColor:/g' lib/screens/equalizer_screen.dart
           mkdir -p lib/src/rust
 
           cat << 'RUST_EOF' > rust/src/api/youtube.rs
           use anyhow::{anyhow, Context, Result};
+          use futures_util::StreamExt;
           use rustypipe::client::RustyPipe;
           use rustypipe::model::TrackItem;
           use serde_json::{json, Map, Value};
+          use std::collections::HashMap;
+          use std::sync::atomic::{AtomicU64, Ordering};
           use std::sync::OnceLock;
           use std::time::Duration;
+          use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+          use tokio::net::{TcpListener, TcpStream};
+          use tokio::sync::{OnceCell, RwLock};
 
           static CLIENT: OnceLock<RustyPipe> = OnceLock::new();
+          static PROXY_HTTP: OnceLock<reqwest::Client> = OnceLock::new();
+          static PROXY_PORT: OnceCell<u16> = OnceCell::const_new();
+          static PROXY_STREAMS: OnceLock<RwLock<HashMap<String, ProxyStreamEntry>>> = OnceLock::new();
+          static PROXY_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+          #[derive(Debug, Clone)]
+          struct ProxyStreamEntry {
+              url: String,
+              user_agent: String,
+              clean_mime: String,
+              total_len: u64,
+          }
 
           #[derive(Debug, Clone)]
           pub struct SongItem {
@@ -135,6 +156,19 @@ jobs:
                   embed_url: None,
               },
               InnertubeClientCfg {
+                  label: "ANDROID_TESTSUITE",
+                  client_name: "ANDROID_TESTSUITE",
+                  client_version: "1.9",
+                  header_client_name: "30",
+                  user_agent: "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip",
+                  device_make: None,
+                  device_model: None,
+                  os_name: "Android",
+                  os_version: "11",
+                  android_sdk: Some(30),
+                  embed_url: None,
+              },
+              InnertubeClientCfg {
                   label: "TV_EMBED",
                   client_name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
                   client_version: "2.0",
@@ -148,11 +182,11 @@ jobs:
                   embed_url: Some("https://www.youtube.com/"),
               },
               InnertubeClientCfg {
-                  label: "ANDROID_MUSIC",
-                  client_name: "ANDROID_MUSIC",
-                  client_version: "8.05.51",
-                  header_client_name: "21",
-                  user_agent: "com.google.android.apps.youtube.music/8.05.51 (Linux; U; Android 14; Pixel 8) gzip",
+                  label: "ANDROID_CREATOR",
+                  client_name: "ANDROID_CREATOR",
+                  client_version: "24.30.100",
+                  header_client_name: "14",
+                  user_agent: "com.google.android.apps.youtube.creator/24.30.100 (Linux; U; Android 14; Pixel 8) gzip",
                   device_make: Some("Google"),
                   device_model: Some("Pixel 8"),
                   os_name: "Android",
@@ -161,6 +195,291 @@ jobs:
                   embed_url: None,
               },
           ];
+
+          fn get_http_client() -> Result<&'static reqwest::Client> {
+              if let Some(c) = PROXY_HTTP.get() {
+                  return Ok(c);
+              }
+              let built = reqwest::Client::builder()
+                  .connect_timeout(Duration::from_secs(10))
+                  .build()
+                  .context("Gagal membuat HTTP client")?;
+              let _ = PROXY_HTTP.set(built);
+              PROXY_HTTP
+                  .get()
+                  .ok_or_else(|| anyhow!("HTTP client tidak tersedia"))
+          }
+
+          fn get_proxy_store() -> &'static RwLock<HashMap<String, ProxyStreamEntry>> {
+              PROXY_STREAMS.get_or_init(|| RwLock::new(HashMap::new()))
+          }
+
+          async fn ensure_local_proxy() -> Result<u16> {
+              let port_ref = PROXY_PORT
+                  .get_or_try_init(|| async {
+                      let listener = TcpListener::bind("127.0.0.1:0")
+                          .await
+                          .context("Gagal membuka local audio proxy")?;
+                      let port = listener.local_addr()?.port();
+                      tokio::spawn(async move {
+                          loop {
+                              if let Ok((socket, _)) = listener.accept().await {
+                                  tokio::spawn(async move {
+                                      let _ = handle_proxy_connection(socket).await;
+                                  });
+                              }
+                          }
+                      });
+                      Ok::<u16, anyhow::Error>(port)
+                  })
+                  .await?;
+              Ok(*port_ref)
+          }
+
+          fn parse_range_header(val: &str, total_len: u64) -> Option<(u64, u64)> {
+              let rest = val.trim().strip_prefix("bytes=")?;
+              let first_range = rest.split(',').next()?.trim();
+              let mut parts = first_range.splitn(2, '-');
+              let start_str = parts.next()?.trim();
+              let end_str = parts.next()?.trim();
+
+              if start_str.is_empty() {
+                  let suffix: u64 = end_str.parse().ok()?;
+                  if suffix == 0 || total_len == 0 {
+                      return None;
+                  }
+                  let start = total_len.saturating_sub(suffix);
+                  return Some((start, total_len - 1));
+              }
+
+              let start: u64 = start_str.parse().ok()?;
+              let end: u64 = if end_str.is_empty() {
+                  total_len.saturating_sub(1)
+              } else {
+                  end_str.parse::<u64>().ok()?.min(total_len.saturating_sub(1))
+              };
+              Some((start, end))
+          }
+
+          async fn handle_proxy_connection(mut socket: TcpStream) -> Result<()> {
+              let (method, path, range_header) = {
+                  let mut reader = BufReader::new(&mut socket);
+                  let mut req_line = String::new();
+                  if reader.read_line(&mut req_line).await? == 0 {
+                      return Ok(());
+                  }
+                  let mut parts = req_line.split_whitespace();
+                  let method = parts.next().unwrap_or("GET").to_string();
+                  let path = parts.next().unwrap_or("/").to_string();
+
+                  let mut range_hdr: Option<String> = None;
+                  loop {
+                      let mut line = String::new();
+                      let n = reader.read_line(&mut line).await?;
+                      if n == 0 || line == "\r\n" || line == "\n" {
+                          break;
+                      }
+                      if let Some((k, v)) = line.split_once(':') {
+                          if k.trim().eq_ignore_ascii_case("range") {
+                              range_hdr = Some(v.trim().to_string());
+                          }
+                      }
+                  }
+                  (method, path, range_hdr)
+              };
+
+              let token = path
+                  .trim_start_matches("/stream/")
+                  .split('?')
+                  .next()
+                  .unwrap_or("")
+                  .split('.')
+                  .next()
+                  .unwrap_or("");
+
+              let entry = {
+                  let map = get_proxy_store().read().await;
+                  map.get(token).cloned()
+              };
+
+              let entry = match entry {
+                  Some(e) => e,
+                  None => {
+                      let _ = socket
+                          .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                          .await;
+                      return Ok(());
+                  }
+              };
+
+              let http = get_http_client()?;
+
+              if entry.total_len == 0 {
+                  let mut req = http.get(&entry.url).timeout(Duration::from_secs(20));
+                  if !entry.user_agent.is_empty() {
+                      req = req.header("User-Agent", &entry.user_agent);
+                  }
+                  let resp = req.send().await?;
+                  if !(resp.status().is_success() || resp.status().as_u16() == 206) {
+                      let _ = socket
+                          .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                          .await;
+                      return Ok(());
+                  }
+                  let header = format!(
+                      "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nConnection: close\r\n\r\n",
+                      entry.clean_mime
+                  );
+                  socket.write_all(header.as_bytes()).await?;
+                  if method.eq_ignore_ascii_case("HEAD") {
+                      let _ = socket.flush().await;
+                      return Ok(());
+                  }
+                  let mut byte_stream = resp.bytes_stream();
+                  while let Some(chunk_res) = byte_stream.next().await {
+                      let bytes = chunk_res?;
+                      if socket.write_all(&bytes).await.is_err() {
+                          return Ok(());
+                      }
+                  }
+                  let _ = socket.flush().await;
+                  return Ok(());
+              }
+
+              let (start, end, is_partial) = match range_header {
+                  Some(ref rh) => match parse_range_header(rh, entry.total_len) {
+                      Some((s, e)) if s < entry.total_len && s <= e => (s, e, true),
+                      _ => {
+                          let resp_416 = format!(
+                              "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                              entry.total_len
+                          );
+                          let _ = socket.write_all(resp_416.as_bytes()).await;
+                          return Ok(());
+                      }
+                  },
+                  None => (0, entry.total_len - 1, false),
+              };
+
+              let content_len = end - start + 1;
+              let header = if is_partial {
+                  format!(
+                      "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                      entry.clean_mime, content_len, start, end, entry.total_len
+                  )
+              } else {
+                  format!(
+                      "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                      entry.clean_mime, content_len
+                  )
+              };
+
+              socket.write_all(header.as_bytes()).await?;
+              if method.eq_ignore_ascii_case("HEAD") {
+                  let _ = socket.flush().await;
+                  return Ok(());
+              }
+
+              let mut cursor = start;
+              let chunk_size: u64 = 524_288;
+
+              while cursor <= end {
+                  let chunk_end = (cursor + chunk_size - 1).min(end);
+                  let range_val = format!("bytes={}-{}", cursor, chunk_end);
+
+                  let mut attempt = 0;
+                  let resp = loop {
+                      attempt += 1;
+                      let mut req = http
+                          .get(&entry.url)
+                          .timeout(Duration::from_secs(20))
+                          .header("Range", &range_val);
+                      if !entry.user_agent.is_empty() {
+                          req = req.header("User-Agent", &entry.user_agent);
+                      }
+                      match req.send().await {
+                          Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => break r,
+                          _ if attempt < 2 => continue,
+                          _ => return Ok(()),
+                      }
+                  };
+
+                  let mut byte_stream = resp.bytes_stream();
+                  let mut received_in_chunk: u64 = 0;
+                  while let Some(item) = byte_stream.next().await {
+                      let bytes = match item {
+                          Ok(b) => b,
+                          Err(_) => break,
+                      };
+                      if bytes.is_empty() {
+                          continue;
+                      }
+                      let remaining = (end + 1).saturating_sub(cursor) as usize;
+                      if remaining == 0 {
+                          break;
+                      }
+                      let to_write = bytes.len().min(remaining);
+                      if socket.write_all(&bytes[..to_write]).await.is_err() {
+                          return Ok(());
+                      }
+                      cursor += to_write as u64;
+                      received_in_chunk += to_write as u64;
+                      if cursor > end {
+                          break;
+                      }
+                  }
+
+                  if received_in_chunk == 0 {
+                      break;
+                  }
+              }
+
+              let _ = socket.flush().await;
+              Ok(())
+          }
+
+          async fn register_proxy_stream(
+              url: String,
+              user_agent: String,
+              mime: String,
+              bitrate: u32,
+              total_len: u64,
+          ) -> Result<AudioStreamInfo> {
+              let port = ensure_local_proxy().await?;
+              let extension = extension_from_mime(&mime);
+              let clean_mime = clean_mime_type(&mime).to_string();
+              let token = PROXY_COUNTER.fetch_add(1, Ordering::Relaxed).to_string();
+              let safe_ua = if user_agent.is_empty() {
+                  "RustifyYTM/2.0".to_string()
+              } else {
+                  user_agent.clone()
+              };
+
+              {
+                  let mut map = get_proxy_store().write().await;
+                  if map.len() > 24 {
+                      map.clear();
+                  }
+                  map.insert(
+                      token.clone(),
+                      ProxyStreamEntry {
+                          url,
+                          user_agent,
+                          clean_mime,
+                          total_len,
+                      },
+                  );
+              }
+
+              let local_url = format!("http://127.0.0.1:{}/stream/{}.{}", port, token, extension);
+              Ok(AudioStreamInfo {
+                  url: local_url,
+                  mime,
+                  bitrate,
+                  extension,
+                  user_agent: safe_ua,
+              })
+          }
 
           pub fn init_youtube_client(cache_dir: String) -> Result<()> {
               if CLIENT.get().is_some() {
@@ -247,18 +566,66 @@ jobs:
               } else if mime.contains("webm") {
                   "webm".to_string()
               } else {
-                  "audio".to_string()
+                  "m4a".to_string()
               }
           }
 
-          async fn probe_stream_url(http: &reqwest::Client, url: &str, user_agent: &str) -> Result<()> {
-              let resp = http
+          fn clean_mime_type(mime: &str) -> &'static str {
+              if mime.contains("mp4") || mime.contains("m4a") {
+                  "audio/mp4"
+              } else if mime.contains("webm") {
+                  "audio/webm"
+              } else {
+                  "audio/mp4"
+              }
+          }
+
+          fn codec_priority(mime: &str, itag: u64) -> Option<u32> {
+              if !mime.starts_with("audio/") {
+                  return None;
+              }
+              if mime.contains("ec-3")
+                  || mime.contains("ac-3")
+                  || mime.contains("ac-4")
+                  || mime.contains("iamf")
+              {
+                  return None;
+              }
+              match itag {
+                  140 => Some(100),
+                  141 => Some(95),
+                  251 => Some(90),
+                  250 => Some(85),
+                  139 => Some(80),
+                  249 => Some(75),
+                  _ => {
+                      if mime.contains("mp4a") {
+                          Some(70)
+                      } else if mime.contains("opus") {
+                          Some(65)
+                      } else if mime.contains("mp4") || mime.contains("webm") {
+                          Some(50)
+                      } else {
+                          None
+                      }
+                  }
+              }
+          }
+
+          async fn probe_stream_url(
+              http: &reqwest::Client,
+              url: &str,
+              user_agent: &str,
+              fallback_len: u64,
+          ) -> Result<u64> {
+              let mut req = http
                   .get(url)
-                  .header("User-Agent", user_agent)
-                  .header("Range", "bytes=0-1")
-                  .send()
-                  .await
-                  .context("koneksi probe gagal")?;
+                  .timeout(Duration::from_secs(10))
+                  .header("Range", "bytes=0-4095");
+              if !user_agent.is_empty() {
+                  req = req.header("User-Agent", user_agent);
+              }
+              let resp = req.send().await.context("koneksi probe gagal")?;
 
               let status = resp.status();
               if !(status.is_success() || status.as_u16() == 206) {
@@ -267,12 +634,53 @@ jobs:
 
               if let Some(ct) = resp.headers().get("content-type") {
                   if let Ok(ct_str) = ct.to_str() {
-                      if ct_str.contains("text/html") {
-                          return Err(anyhow!("respons HTML bukan audio"));
+                      if ct_str.contains("text/html") || ct_str.contains("application/json") {
+                          return Err(anyhow!("bukan audio ({})", ct_str));
                       }
                   }
               }
-              Ok(())
+
+              let mut total_len = fallback_len;
+              if let Some(cr) = resp.headers().get("content-range") {
+                  if let Ok(cr_str) = cr.to_str() {
+                      if let Some(total_str) = cr_str.rsplit('/').next() {
+                          if let Ok(parsed) = total_str.trim().parse::<u64>() {
+                              if parsed > 0 {
+                                  total_len = parsed;
+                              }
+                          }
+                      }
+                  }
+              } else if status.as_u16() == 200 {
+                  if let Some(cl) = resp.content_length() {
+                      if cl > 0 {
+                          total_len = cl;
+                      }
+                  }
+              }
+
+              let mut sample: Vec<u8> = Vec::with_capacity(256);
+              let mut stream = resp.bytes_stream();
+              while let Some(chunk_res) = stream.next().await {
+                  let chunk = chunk_res.context("gagal baca byte probe")?;
+                  sample.extend_from_slice(&chunk);
+                  if sample.len() >= 64 {
+                      break;
+                  }
+              }
+
+              if sample.len() < 32 {
+                  return Err(anyhow!("body kosong ({}B)", sample.len()));
+              }
+
+              let is_mp4 = sample.len() >= 8 && &sample[4..8] == b"ftyp";
+              let is_webm = sample.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+              let is_ogg = sample.starts_with(b"OggS");
+              if !(is_mp4 || is_webm || is_ogg) {
+                  return Err(anyhow!("header container tidak valid"));
+              }
+
+              Ok(total_len)
           }
 
           async fn try_innertube_client(
@@ -314,6 +722,7 @@ jobs:
 
               let resp = http
                   .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
+                  .timeout(Duration::from_secs(10))
                   .header("User-Agent", cfg.user_agent)
                   .header("X-YouTube-Client-Name", cfg.header_client_name)
                   .header("X-YouTube-Client-Version", cfg.client_version)
@@ -337,7 +746,7 @@ jobs:
                   return Err(anyhow!("status {}", reason));
               }
 
-              let mut candidates: Vec<(bool, bool, u32, String, String)> = Vec::new();
+              let mut candidates: Vec<(bool, u32, u32, u64, String, String)> = Vec::new();
               if let Some(formats) = data["streamingData"]["adaptiveFormats"].as_array() {
                   for fmt in formats {
                       let url = match fmt["url"].as_str() {
@@ -345,16 +754,23 @@ jobs:
                           _ => continue,
                       };
                       let mime = fmt["mimeType"].as_str().unwrap_or("");
-                      if !mime.starts_with("audio/") {
-                          continue;
-                      }
+                      let itag = fmt["itag"].as_u64().unwrap_or(0);
+                      let prio = match codec_priority(mime, itag) {
+                          Some(p) => p,
+                          None => continue,
+                      };
                       let bitrate = fmt["bitrate"].as_u64().unwrap_or(0) as u32;
-                      let is_mp4 = mime.contains("mp4") || mime.contains("m4a");
+                      let content_len = fmt["contentLength"]
+                          .as_str()
+                          .and_then(|s| s.parse::<u64>().ok())
+                          .or_else(|| fmt["contentLength"].as_u64())
+                          .unwrap_or(0);
                       let is_default_track = fmt["audioTrack"]["audioIsDefault"].as_bool().unwrap_or(true);
                       candidates.push((
                           is_default_track,
-                          is_mp4,
+                          prio,
                           bitrate,
+                          content_len,
                           url.to_string(),
                           mime.to_string(),
                       ));
@@ -372,17 +788,17 @@ jobs:
               });
 
               let mut last_err = String::from("probe gagal");
-              for (_, _, bitrate, url, mime) in candidates.into_iter().take(4) {
-                  match probe_stream_url(http, &url, cfg.user_agent).await {
-                      Ok(()) => {
-                          let extension = extension_from_mime(&mime);
-                          return Ok(AudioStreamInfo {
+              for (_, _, bitrate, content_len, url, mime) in candidates.into_iter().take(4) {
+                  match probe_stream_url(http, &url, cfg.user_agent, content_len).await {
+                      Ok(total_len) => {
+                          return register_proxy_stream(
                               url,
+                              cfg.user_agent.to_string(),
                               mime,
                               bitrate,
-                              extension,
-                              user_agent: cfg.user_agent.to_string(),
-                          });
+                              total_len,
+                          )
+                          .await;
                       }
                       Err(e) => {
                           last_err = e.to_string();
@@ -394,15 +810,11 @@ jobs:
           }
 
           pub async fn get_audio_stream(video_id: String) -> Result<AudioStreamInfo> {
-              let http = reqwest::Client::builder()
-                  .timeout(Duration::from_secs(10))
-                  .build()
-                  .context("Gagal membuat HTTP client")?;
-
+              let http = get_http_client()?;
               let mut errors: Vec<String> = Vec::new();
 
               for cfg in INNERTUBE_CLIENTS {
-                  match try_innertube_client(&http, &video_id, cfg).await {
+                  match try_innertube_client(http, &video_id, cfg).await {
                       Ok(info) => return Ok(info),
                       Err(err) => errors.push(format!("{}: {}", cfg.label, err)),
                   }
@@ -413,24 +825,36 @@ jobs:
                       Ok(player) if !player.audio_streams.is_empty() => {
                           let mut streams = player.audio_streams;
                           streams.sort_by(|a, b| {
-                              let a_mp4 = a.mime.contains("mp4") || a.mime.contains("m4a");
-                              let b_mp4 = b.mime.contains("mp4") || b.mime.contains("m4a");
-                              b_mp4.cmp(&a_mp4).then_with(|| b.bitrate.cmp(&a.bitrate))
+                              let a_p = codec_priority(&a.mime, 0).unwrap_or(0);
+                              let b_p = codec_priority(&b.mime, 0).unwrap_or(0);
+                              b_p.cmp(&a_p).then_with(|| b.bitrate.cmp(&a.bitrate))
                           });
 
-                          let fallback_ua = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36";
+                          let fallback_uas = [
+                              "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36",
+                              "",
+                          ];
+                          let mut rp_err = String::from("semua stream ditolak");
                           for s in streams.iter().take(3) {
-                              if probe_stream_url(&http, &s.url, fallback_ua).await.is_ok() {
-                                  return Ok(AudioStreamInfo {
-                                      url: s.url.clone(),
-                                      mime: s.mime.clone(),
-                                      bitrate: s.bitrate,
-                                      extension: extension_from_mime(&s.mime),
-                                      user_agent: fallback_ua.to_string(),
-                                  });
+                              for ua in fallback_uas {
+                                  match probe_stream_url(http, &s.url, ua, 0).await {
+                                      Ok(total_len) => {
+                                          return register_proxy_stream(
+                                              s.url.clone(),
+                                              ua.to_string(),
+                                              s.mime.clone(),
+                                              s.bitrate,
+                                              total_len,
+                                          )
+                                          .await;
+                                      }
+                                      Err(e) => {
+                                          rp_err = e.to_string();
+                                      }
+                                  }
                               }
                           }
-                          errors.push("RustyPipe: semua stream ditolak (403)".to_string());
+                          errors.push(format!("RustyPipe: {}", rp_err));
                       }
                       Ok(_) => errors.push("RustyPipe: stream kosong".to_string()),
                       Err(e) => errors.push(format!("RustyPipe: {}", e)),
@@ -438,7 +862,7 @@ jobs:
               }
 
               Err(anyhow!(
-                  "Gagal menemukan stream audio yang bisa diputar ({})",
+                  "Gagal menemukan stream audio ({})",
                   errors.join(" | ")
               ))
           }
@@ -500,16 +924,16 @@ jobs:
           ah_path = Path("lib/services/audio_handler.dart")
           ah_text = ah_path.read_text(encoding="utf-8")
           ah_new, n2 = re.subn(
-              r"headers:\s*const\s*\{\s*'User-Agent':\s*'Mozilla/5\.0[^']*',\s*\}",
-              "headers: {'User-Agent': streamInfo.userAgent}",
+              r"await _player\.setAudioSource\(\s*AudioSource\.uri\(\s*Uri\.parse\(streamInfo\.url\),\s*headers:\s*const\s*\{\s*'User-Agent':\s*'Mozilla/5\.0[^']*',\s*\},\s*\),\s*\);",
+              "await _player.setAudioSource(AudioSource.uri(Uri.parse(streamInfo.url)));",
               ah_text,
               flags=re.DOTALL,
           )
           assert n2 >= 1, "Failed to patch audio_handler.dart"
           ah_path.write_text(ah_new, encoding="utf-8")
-          print("[OK] Patched youtube.rs, downloader.rs, and audio_handler.dart")
+          print("[OK] Patched youtube.rs (local proxy), downloader.rs, and audio_handler.dart")
           PY_EOF
-          tail -n 5 rust/Cargo.toml
+          tail -n 10 rust/Cargo.toml
 
       - name: Install libclang for Android bindgen
         run: |
