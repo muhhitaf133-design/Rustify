@@ -19,9 +19,11 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Extract project ZIP
       - name: Extract Rustify project ZIP
         shell: bash
         run: |
@@ -51,11 +53,12 @@ jobs:
             rm -rf "$TEMP_DIR"
 
           elif [ ! -f pubspec.yaml ]; then
-            echo "ERROR: No project ZIP or root pubspec.yaml found"
+            echo "ERROR: Project ZIP or pubspec.yaml not found"
             ls -la
             exit 1
           fi
 
+      # 3. Verify project
       - name: Verify project structure
         shell: bash
         run: |
@@ -74,17 +77,22 @@ jobs:
             echo "OK: $FILE"
           done
 
+          echo "Rustify project structure verified"
+
+      # 4. Install libclang
       - name: Install libclang
         run: |
           sudo apt-get update
           sudo apt-get install -y libclang-dev clang unzip
 
+      # 5. Java 17
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 6. Flutter 3.29.3
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -92,26 +100,35 @@ jobs:
           channel: stable
           cache: true
 
+      # 7. Rust Android targets
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
 
+      # 8. Cargo cache
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: './rust -> target'
 
+      # 9. cargo-ndk
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
+      # 10. FRB Codegen 2.9.0
       - name: Install FRB Codegen 2.9.0
         run: |
           cargo install flutter_rust_bridge_codegen \
-            --version 2.9.0 --locked
+            --version 2.9.0 \
+            --locked \
+            --force
 
+          flutter_rust_bridge_codegen --version
+
+      # 11. Android NDK
       - name: Verify Android NDK
         shell: bash
         run: |
@@ -132,6 +149,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
 
+      # 12. Android scaffold
       - name: Generate Android scaffold if missing
         run: |
           if [ ! -f android/gradlew ]; then
@@ -141,32 +159,47 @@ jobs:
               --project-name ytm_rust_player .
           fi
 
+      # 13. Configure Android
       - name: Configure Android
-        run: python3 scripts/configure_android.py
+        run: |
+          python3 scripts/configure_android.py
 
+      # 14. Flutter dependencies
       - name: Get Flutter dependencies
         run: flutter pub get
 
+      # 15. FRB bindings
       - name: Generate Rust bindings
         run: |
           mkdir -p lib/src/rust
           flutter_rust_bridge_codegen generate
 
+      # 16. Compile Rust
       - name: Build Rust ARM64 and ARMv7
         working-directory: rust
+        shell: bash
         run: |
           SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 
-          CLANG_INC=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" \
-            -mindepth 2 -maxdepth 2 -type d -name include \
+          if [ ! -d "$SYSROOT" ]; then
+            echo "ERROR: Android NDK sysroot not found"
+            exit 1
+          fi
+
+          CLANG_INC=$(find \
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" \
+            -mindepth 2 -maxdepth 2 \
+            -type d -name include \
             2>/dev/null | head -n 1)
 
           EXTRA_INC=""
+
           if [ -n "$CLANG_INC" ]; then
             EXTRA_INC="-isystem $CLANG_INC"
           fi
 
           export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--sysroot=$SYSROOT -D__ANDROID_API__=23 $EXTRA_INC"
+
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--sysroot=$SYSROOT -D__ANDROID_API__=23 $EXTRA_INC"
 
           cargo ndk \
@@ -176,17 +209,38 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build --release
 
+      # 17. Flutter analyze
       - name: Flutter Analyze
         run: flutter analyze
 
+      # 18. Build APK
       - name: Build Android APKs
-        run: flutter build apk --release --split-per-abi
-
-      - name: Verify APK outputs
         run: |
-          test -s build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-          test -s build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          flutter build apk \
+            --release \
+            --split-per-abi
 
+      # 19. Verify APK
+      - name: Verify APK outputs
+        shell: bash
+        run: |
+          ARM64="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          ARM32="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
+
+          if [ ! -s "$ARM64" ]; then
+            echo "ERROR: ARM64 APK missing"
+            exit 1
+          fi
+
+          if [ ! -s "$ARM32" ]; then
+            echo "ERROR: ARMv7 APK missing"
+            exit 1
+          fi
+
+          echo "ARM64 APK verified"
+          echo "ARMv7 APK verified"
+
+      # 20. Upload APK artifacts
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -196,6 +250,7 @@ jobs:
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           retention-days: 30
 
+      # 21. GitHub Release
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
