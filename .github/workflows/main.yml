@@ -23,26 +23,35 @@ jobs:
       ANDROID_NDK_VERSION: 27.2.12479018
 
     steps:
-      # 1. Checkout
+      # ==========================================
+      # 1. CHECKOUT
+      # ==========================================
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract Rustify ZIP
+      # ==========================================
+      # 2. EXTRACT RUSTIFY SOURCE
+      # ==========================================
+
       - name: Extract Rustify project ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          PREFERRED_ZIP="rustify-ytm-android-v5.8.1.zip"
+          ZIP_FILE="rustify-ytm-android-v5.8.1.zip"
 
-          if [ -f "$PREFERRED_ZIP" ]; then
+          if [ -f "$ZIP_FILE" ]; then
             TEMP_DIR="$(mktemp -d)"
             trap 'rm -rf "$TEMP_DIR"' EXIT
 
-            unzip -q "$PREFERRED_ZIP" -d "$TEMP_DIR"
+            echo "Extracting $ZIP_FILE"
 
-            PROJECT_ROOT="$(find "$TEMP_DIR" -type f \
-              -name pubspec.yaml -printf '%h\n' | head -n 1)"
+            unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
+
+            PROJECT_ROOT=$(find "$TEMP_DIR" \
+              -type f -name pubspec.yaml \
+              -printf '%h\n' | head -n 1)
 
             if [ -z "$PROJECT_ROOT" ]; then
               echo "ERROR: pubspec.yaml not found"
@@ -50,17 +59,21 @@ jobs:
             fi
 
             find "$PROJECT_ROOT" \
-              -mindepth 1 -maxdepth 1 \
+              -mindepth 1 \
+              -maxdepth 1 \
               ! -name '.github' \
               -exec cp -a -t . -- {} +
 
           elif [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Rustify project not found"
+            echo "ERROR: Rustify project archive not found"
             exit 1
           fi
 
-      # 3. Verify project
-      - name: Verify Rustify project
+      # ==========================================
+      # 3. VERIFY PROJECT
+      # ==========================================
+
+      - name: Verify project structure
         shell: bash
         run: |
           set -euo pipefail
@@ -70,20 +83,28 @@ jobs:
             rust/Cargo.toml
             flutter_rust_bridge.yaml
             scripts/configure_android.py
+            android_config/rustify.jks
+            lib/main.dart
+            lib/screens/splash_screen.dart
           )
 
           for FILE in "${REQUIRED_FILES[@]}"; do
-            test -f "$FILE" || {
+            if [ ! -f "$FILE" ]; then
               echo "ERROR: Missing $FILE"
               exit 1
-            }
+            fi
+
             echo "OK: $FILE"
           done
 
-      # 4. System dependencies
+      # ==========================================
+      # 4. SYSTEM DEPENDENCIES
+      # ==========================================
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
             clang \
             libclang-dev \
@@ -91,14 +112,20 @@ jobs:
             pkg-config \
             build-essential
 
-      # 5. Java
+      # ==========================================
+      # 5. JAVA 17
+      # ==========================================
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 6. Flutter
+      # ==========================================
+      # 6. FLUTTER 3.29.3
+      # ==========================================
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -106,13 +133,19 @@ jobs:
           channel: stable
           cache: true
 
-      # 7. Android SDK
+      # ==========================================
+      # 7. ANDROID SDK
+      # ==========================================
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: ''
 
-      # 8. Install Android packages
+      # ==========================================
+      # 8. INSTALL ANDROID SDK PACKAGES
+      # ==========================================
+
       - name: Install Android SDK and NDK
         shell: bash
         run: |
@@ -126,7 +159,10 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-      # 9. Verify NDK
+      # ==========================================
+      # 9. VERIFY NDK
+      # ==========================================
+
       - name: Verify Android NDK
         shell: bash
         run: |
@@ -142,25 +178,37 @@ jobs:
 
           cat "$NDK_PATH/source.properties"
 
-      # 10. Rust targets
+      # ==========================================
+      # 10. RUST TARGETS
+      # ==========================================
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
 
-      # 11. Cargo cache
+      # ==========================================
+      # 11. CARGO CACHE
+      # ==========================================
+
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: './rust -> target'
 
-      # 12. Cargo NDK
+      # ==========================================
+      # 12. CARGO NDK
+      # ==========================================
+
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
-      # 13. FRB Codegen
+      # ==========================================
+      # 13. FRB CODEGEN
+      # ==========================================
+
       - name: Install FRB Codegen 2.9.0
         run: |
           cargo install flutter_rust_bridge_codegen \
@@ -170,7 +218,10 @@ jobs:
 
           flutter_rust_bridge_codegen --version
 
-      # 14. Android scaffold
+      # ==========================================
+      # 14. ANDROID SCAFFOLD
+      # ==========================================
+
       - name: Generate Android scaffold if missing
         run: |
           if [ ! -f android/gradlew ]; then
@@ -180,22 +231,89 @@ jobs:
               --project-name ytm_rust_player .
           fi
 
-      # 15. Configure Android
+      # ==========================================
+      # 15. CONFIGURE ANDROID
+      # ==========================================
+
       - name: Configure Android
         run: |
           python3 scripts/configure_android.py
 
-      # 16. Flutter dependencies
+      # ==========================================
+      # 16. VERIFY KEYSTORE
+      # ==========================================
+
+      - name: Verify signing keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SOURCE="android_config/rustify.jks"
+          DESTINATION="android/app/rustify.jks"
+
+          test -s "$SOURCE"
+          test -s "$DESTINATION"
+
+          cmp -s "$SOURCE" "$DESTINATION"
+
+          echo "Keystore files match."
+          sha256sum "$SOURCE"
+
+      # ==========================================
+      # 17. FIX OBSOLETE FLUTTER TEST
+      # ==========================================
+
+      - name: Remove obsolete MyApp starter test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEST_FILE="test/widget_test.dart"
+
+          if [ -f "$TEST_FILE" ]; then
+
+            if grep -q 'MyApp' "$TEST_FILE" && \
+               ! grep -R -qE \
+                 'class[[:space:]]+MyApp\b' \
+                 lib --include='*.dart'; then
+
+              echo "Removing obsolete Flutter starter test."
+              echo "MyApp is not defined in the Rustify application."
+
+              rm "$TEST_FILE"
+
+            else
+              echo "Widget test retained."
+            fi
+          else
+            echo "No obsolete widget test found."
+          fi
+
+          echo "Remaining tests:"
+          find test -maxdepth 2 -type f -name '*_test.dart' \
+            -print 2>/dev/null || true
+
+      # ==========================================
+      # 18. FLUTTER DEPENDENCIES
+      # ==========================================
+
       - name: Get Flutter dependencies
         run: flutter pub get
 
-      # 17. Generate Rust bindings
+      # ==========================================
+      # 19. GENERATE FRB BINDINGS
+      # ==========================================
+
       - name: Generate Flutter-Rust bindings
         run: |
           mkdir -p lib/src/rust
+
           flutter_rust_bridge_codegen generate
 
-      # 18. Verify NDK Clang
+      # ==========================================
+      # 20. VERIFY NDK CLANG
+      # ==========================================
+
       - name: Verify NDK Clang
         shell: bash
         run: |
@@ -214,9 +332,12 @@ jobs:
               --sysroot="$SYSROOT" \
               -x c -fsyntax-only -
 
-          echo "NDK Clang header check passed"
+          echo "NDK Clang check passed."
 
-      # 19. Build Rust ARM64 + ARMv7
+      # ==========================================
+      # 21. BUILD RUST ARM64 AND ARMV7
+      # ==========================================
+
       - name: Build Rust ARM64 and ARMv7
         working-directory: rust
         shell: bash
@@ -238,22 +359,80 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build --release
 
-      # 20. Flutter tests
+      # ==========================================
+      # 22. RUN FLUTTER TESTS
+      # ==========================================
+
       - name: Run Flutter tests
-        run: flutter test
+        run: |
+          set -euo pipefail
 
-      # 21. Flutter Analyze
+          flutter test --reporter expanded
+
+      # ==========================================
+      # 23. FLUTTER ANALYZE
+      # ==========================================
+
       - name: Flutter Analyze
-        run: flutter analyze
+        run: |
+          flutter analyze
 
-      # 22. Build APK
+      # ==========================================
+      # 24. REMOTE JAVASCRIPT VALIDATION
+      # ==========================================
+
+      - name: Verify remote JavaScript syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import pathlib
+          import re
+
+          source = pathlib.Path(
+              'lib/services/remote_server.dart'
+          ).read_text(encoding='utf-8')
+
+          match = re.search(
+              r"static const String _page = r'''(.*?)''';",
+              source,
+              re.S
+          )
+
+          if not match:
+              raise SystemExit('Remote page not found')
+
+          script = re.search(
+              r'<script>(.*?)</script>',
+              match.group(1),
+              re.S
+          )
+
+          if not script:
+              raise SystemExit('Remote JavaScript not found')
+
+          pathlib.Path(
+              '/tmp/rustify_remote_page.js'
+          ).write_text(script.group(1), encoding='utf-8')
+          PY
+
+          node --check /tmp/rustify_remote_page.js
+
+      # ==========================================
+      # 25. BUILD APK
+      # ==========================================
+
       - name: Build Android APKs
         run: |
           flutter build apk \
             --release \
             --split-per-abi
 
-      # 23. Verify APK
+      # ==========================================
+      # 26. VERIFY APK
+      # ==========================================
+
       - name: Verify APK outputs
         shell: bash
         run: |
@@ -267,7 +446,12 @@ jobs:
 
           ls -lh "$ARM64" "$ARM32"
 
-      # 24. Upload artifacts
+          echo "Both APKs verified."
+
+      # ==========================================
+      # 27. UPLOAD ARTIFACTS
+      # ==========================================
+
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -277,7 +461,10 @@ jobs:
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           retention-days: 30
 
-      # 25. GitHub Release
+      # ==========================================
+      # 28. GITHUB RELEASE
+      # ==========================================
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
