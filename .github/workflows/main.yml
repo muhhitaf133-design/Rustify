@@ -23,64 +23,58 @@ jobs:
       ANDROID_NDK_VERSION: 27.2.12479018
 
     steps:
-      # ==========================================
-      # 1. CHECKOUT
-      # ==========================================
-
+      # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ==========================================
-      # 2. EXTRACT PROJECT ZIP
-      # ==========================================
-
+      # 2. Extract project ZIP
       - name: Extract Rustify project ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP_FILE=$(find . -maxdepth 1 -type f \
-            -name '*.zip' \
-            ! -name 'rustify-artifacts.zip' \
-            | sort -V | tail -n 1)
+          PREFERRED_ZIP="rustify-ytm-android-v5.8.0-fix.zip"
+          ZIP_FILE=""
+
+          if [ -f "$PREFERRED_ZIP" ]; then
+            ZIP_FILE="./$PREFERRED_ZIP"
+          else
+            ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' \
+              ! -name 'rustify-artifacts.zip' \
+              | sort -V | tail -n 1)
+          fi
 
           if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting $ZIP_FILE"
+            echo "Extracting: $ZIP_FILE"
 
             TEMP_DIR=$(mktemp -d)
             unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
 
-            PROJECT_ROOT=$(find "$TEMP_DIR" \
-              -type f \
-              -name pubspec.yaml \
-              -printf '%h\n' | head -n 1)
+            PROJECT_ROOT=$(find "$TEMP_DIR" -type f \
+              -name pubspec.yaml -printf '%h\n' | head -n 1)
 
             if [ -z "$PROJECT_ROOT" ]; then
-              echo "ERROR: pubspec.yaml not found"
+              echo "ERROR: pubspec.yaml not found inside ZIP"
               exit 1
             fi
 
-            find "$PROJECT_ROOT" \
-              -mindepth 1 \
-              -maxdepth 1 \
+            find "$PROJECT_ROOT" -mindepth 1 -maxdepth 1 \
               ! -name '.github' \
               -exec cp -a {} . \;
 
             rm -rf "$TEMP_DIR"
 
           elif [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Rustify project not found"
+            echo "ERROR: Project ZIP or pubspec.yaml not found"
+            ls -la
             exit 1
           fi
 
-      # ==========================================
-      # 3. VERIFY PROJECT
-      # ==========================================
-
+      # 3. Verify project
       - name: Verify project structure
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           REQUIRED_FILES=(
             pubspec.yaml
@@ -90,18 +84,14 @@ jobs:
           )
 
           for FILE in "${REQUIRED_FILES[@]}"; do
-            if [ ! -f "$FILE" ]; then
-              echo "ERROR: Missing $FILE"
+            test -f "$FILE" || {
+              echo "ERROR: Missing file: $FILE"
               exit 1
-            fi
-
+            }
             echo "OK: $FILE"
           done
 
-      # ==========================================
-      # 4. SYSTEM DEPENDENCIES
-      # ==========================================
-
+      # 4. System dependencies
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -113,20 +103,14 @@ jobs:
             pkg-config \
             build-essential
 
-      # ==========================================
-      # 5. JAVA 17
-      # ==========================================
-
+      # 5. Java
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # ==========================================
-      # 6. FLUTTER
-      # ==========================================
-
+      # 6. Flutter
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -134,25 +118,17 @@ jobs:
           channel: stable
           cache: true
 
-      # ==========================================
-      # 7. ANDROID SDK COMMAND LINE TOOLS
-      # ==========================================
-
+      # 7. Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: ''
 
-      # ==========================================
-      # 8. INSTALL ANDROID SDK PACKAGES
-      # ==========================================
-
+      # 8. Install SDK packages
       - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-
-          echo "Installing Android SDK packages..."
 
           sdkmanager --install \
             "platform-tools" \
@@ -162,12 +138,7 @@ jobs:
 
           yes | sdkmanager --licenses || true
 
-          echo "Android SDK installation completed"
-
-      # ==========================================
-      # 9. VERIFY ANDROID NDK
-      # ==========================================
-
+      # 9. Verify NDK
       - name: Verify Android NDK
         shell: bash
         run: |
@@ -175,58 +146,38 @@ jobs:
 
           NDK_PATH="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
 
-          if [ ! -d "$NDK_PATH" ]; then
+          test -d "$NDK_PATH" || {
             echo "ERROR: NDK not found: $NDK_PATH"
             exit 1
-          fi
+          }
 
-          if [ ! -f "$NDK_PATH/source.properties" ]; then
-            echo "ERROR: NDK source.properties missing"
-            exit 1
-          fi
+          test -f "$NDK_PATH/source.properties"
 
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
 
           cat "$NDK_PATH/source.properties"
 
-          echo "NDK verified"
-
-      # ==========================================
-      # 10. RUST TOOLCHAIN
-      # ==========================================
-
+      # 10. Rust targets
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: |
-            aarch64-linux-android
-            armv7-linux-androideabi
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
-      # ==========================================
-      # 11. CACHE CARGO
-      # ==========================================
-
+      # 11. Cargo cache
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            ./rust -> target
+          workspaces: './rust -> target'
 
-      # ==========================================
-      # 12. CARGO NDK
-      # ==========================================
-
+      # 12. Cargo NDK
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
 
-      # ==========================================
-      # 13. FRB CODEGEN 2.9.0
-      # ==========================================
-
-      - name: Install FRB Codegen
+      # 13. FRB Codegen
+      - name: Install FRB Codegen 2.9.0
         run: |
           cargo install flutter_rust_bridge_codegen \
             --version 2.9.0 \
@@ -235,10 +186,7 @@ jobs:
 
           flutter_rust_bridge_codegen --version
 
-      # ==========================================
-      # 14. ANDROID SCAFFOLD
-      # ==========================================
-
+      # 14. Android scaffold
       - name: Generate Android scaffold if missing
         run: |
           if [ ! -f android/gradlew ]; then
@@ -248,49 +196,44 @@ jobs:
               --project-name ytm_rust_player .
           fi
 
-      # ==========================================
-      # 15. CONFIGURE ANDROID
-      # ==========================================
+      # 15. Remove obsolete starter test
+      - name: Remove obsolete Flutter starter test
+        shell: bash
+        run: |
+          if [ -f test/widget_test.dart ] && \
+             grep -q 'MyApp' test/widget_test.dart && \
+             ! grep -q 'class MyApp' lib/main.dart; then
 
+            echo "Removing obsolete generated starter test"
+            rm test/widget_test.dart
+          fi
+
+      # 16. Configure Android
       - name: Configure Android
         run: |
           python3 scripts/configure_android.py
 
-      # ==========================================
-      # 16. FLUTTER DEPENDENCIES
-      # ==========================================
-
+      # 17. Flutter dependencies
       - name: Get Flutter dependencies
         run: |
           flutter pub get
 
-      # ==========================================
-      # 17. GENERATE RUST BINDINGS
-      # ==========================================
-
+      # 18. Generate Rust bindings
       - name: Generate Rust bindings
         run: |
           mkdir -p lib/src/rust
-
           flutter_rust_bridge_codegen generate
 
-      # ==========================================
-      # 18. VERIFY NDK CLANG
-      # ==========================================
-
+      # 19. Verify NDK Clang
       - name: Verify NDK Clang
         shell: bash
         run: |
           set -euo pipefail
 
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
-
           SYSROOT="$TOOLCHAIN/sysroot"
 
-          if [ ! -x "$TOOLCHAIN/bin/clang" ]; then
-            echo "ERROR: NDK Clang not found"
-            exit 1
-          fi
+          test -x "$TOOLCHAIN/bin/clang"
 
           "$TOOLCHAIN/bin/clang" --version
 
@@ -302,10 +245,7 @@ jobs:
 
           echo "NDK Clang header test passed"
 
-      # ==========================================
-      # 19. BUILD RUST ARM64 + ARMV7
-      # ==========================================
-
+      # 20. Build Rust ARM64 + ARMv7
       - name: Build Rust ARM64 and ARMv7
         working-directory: rust
         shell: bash
@@ -320,8 +260,6 @@ jobs:
 
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--target=armv7a-linux-androideabi23 --sysroot=$SYSROOT"
 
-          echo "Building ARM64 and ARMv7..."
-
           cargo ndk \
             --platform 23 \
             -t arm64-v8a \
@@ -329,50 +267,40 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build --release
 
-          echo "Rust build completed"
-
-      # ==========================================
-      # 20. FLUTTER ANALYZE
-      # ==========================================
-
+      # 21. Flutter Analyze
       - name: Flutter Analyze
         run: |
           flutter analyze
 
-      # ==========================================
-      # 21. BUILD APK
-      # ==========================================
-
+      # 22. Build APK
       - name: Build Android APKs
         run: |
           flutter build apk \
             --release \
             --split-per-abi
 
-      # ==========================================
-      # 22. VERIFY APK
-      # ==========================================
-
+      # 23. Verify APK
       - name: Verify APK outputs
         shell: bash
         run: |
           set -euo pipefail
 
           ARM64="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
-
           ARM32="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
 
-          test -s "$ARM64"
-          test -s "$ARM32"
+          test -s "$ARM64" || {
+            echo "ERROR: ARM64 APK missing"
+            exit 1
+          }
+
+          test -s "$ARM32" || {
+            echo "ERROR: ARMv7 APK missing"
+            exit 1
+          }
 
           ls -lh "$ARM64" "$ARM32"
 
-          echo "Both APKs verified"
-
-      # ==========================================
-      # 23. UPLOAD ARTIFACTS
-      # ==========================================
-
+      # 24. Upload APK
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -382,10 +310,7 @@ jobs:
             build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
           retention-days: 30
 
-      # ==========================================
-      # 24. GITHUB RELEASE
-      # ==========================================
-
+      # 25. GitHub Release
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
