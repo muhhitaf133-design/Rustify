@@ -37,7 +37,7 @@ jobs:
       - name: Extract Rustify project ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           ZIP_FILE=$(find . -maxdepth 1 -type f \
             -name '*.zip' \
@@ -135,44 +135,65 @@ jobs:
           cache: true
 
       # ==========================================
-      # 7. ANDROID SDK + PINNED NDK
+      # 7. ANDROID SDK COMMAND LINE TOOLS
       # ==========================================
 
-      - name: Setup Android SDK and NDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
-            ndk;27.2.12479018
+          packages: ''
 
       # ==========================================
-      # 8. VERIFY NDK
+      # 8. INSTALL ANDROID SDK PACKAGES
+      # ==========================================
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Installing Android SDK packages..."
+
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
+
+          yes | sdkmanager --licenses || true
+
+          echo "Android SDK installation completed"
+
+      # ==========================================
+      # 9. VERIFY ANDROID NDK
       # ==========================================
 
       - name: Verify Android NDK
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           NDK_PATH="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
 
           if [ ! -d "$NDK_PATH" ]; then
-            echo "ERROR: Pinned NDK not found"
+            echo "ERROR: NDK not found: $NDK_PATH"
+            exit 1
+          fi
+
+          if [ ! -f "$NDK_PATH/source.properties" ]; then
+            echo "ERROR: NDK source.properties missing"
             exit 1
           fi
 
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
 
-          echo "NDK VERSION:"
           cat "$NDK_PATH/source.properties"
 
-          echo "NDK PATH: $NDK_PATH"
+          echo "NDK verified"
 
       # ==========================================
-      # 9. RUST TOOLCHAIN
+      # 10. RUST TOOLCHAIN
       # ==========================================
 
       - name: Setup Rust
@@ -183,7 +204,7 @@ jobs:
             armv7-linux-androideabi
 
       # ==========================================
-      # 10. CACHE CARGO
+      # 11. CACHE CARGO
       # ==========================================
 
       - name: Cache Cargo
@@ -193,7 +214,7 @@ jobs:
             ./rust -> target
 
       # ==========================================
-      # 11. INSTALL CARGO NDK
+      # 12. CARGO NDK
       # ==========================================
 
       - name: Install cargo-ndk
@@ -202,7 +223,7 @@ jobs:
           tool: cargo-ndk
 
       # ==========================================
-      # 12. INSTALL FRB CODEGEN 2.9.0
+      # 13. FRB CODEGEN 2.9.0
       # ==========================================
 
       - name: Install FRB Codegen
@@ -215,7 +236,7 @@ jobs:
           flutter_rust_bridge_codegen --version
 
       # ==========================================
-      # 13. ANDROID SCAFFOLD
+      # 14. ANDROID SCAFFOLD
       # ==========================================
 
       - name: Generate Android scaffold if missing
@@ -228,7 +249,7 @@ jobs:
           fi
 
       # ==========================================
-      # 14. CONFIGURE ANDROID
+      # 15. CONFIGURE ANDROID
       # ==========================================
 
       - name: Configure Android
@@ -236,7 +257,7 @@ jobs:
           python3 scripts/configure_android.py
 
       # ==========================================
-      # 15. FLUTTER DEPENDENCIES
+      # 16. FLUTTER DEPENDENCIES
       # ==========================================
 
       - name: Get Flutter dependencies
@@ -244,7 +265,7 @@ jobs:
           flutter pub get
 
       # ==========================================
-      # 16. GENERATE RUST BINDINGS
+      # 17. GENERATE RUST BINDINGS
       # ==========================================
 
       - name: Generate Rust bindings
@@ -254,15 +275,17 @@ jobs:
           flutter_rust_bridge_codegen generate
 
       # ==========================================
-      # 17. VERIFY NDK CLANG
+      # 18. VERIFY NDK CLANG
       # ==========================================
 
       - name: Verify NDK Clang
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+
+          SYSROOT="$TOOLCHAIN/sysroot"
 
           if [ ! -x "$TOOLCHAIN/bin/clang" ]; then
             echo "ERROR: NDK Clang not found"
@@ -270,8 +293,6 @@ jobs:
           fi
 
           "$TOOLCHAIN/bin/clang" --version
-
-          SYSROOT="$TOOLCHAIN/sysroot"
 
           printf '#include <sys/cdefs.h>\n' | \
             "$TOOLCHAIN/bin/clang" \
@@ -282,7 +303,7 @@ jobs:
           echo "NDK Clang header test passed"
 
       # ==========================================
-      # 18. BUILD RUST ARM64 + ARMV7
+      # 19. BUILD RUST ARM64 + ARMV7
       # ==========================================
 
       - name: Build Rust ARM64 and ARMv7
@@ -299,7 +320,7 @@ jobs:
 
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--target=armv7a-linux-androideabi23 --sysroot=$SYSROOT"
 
-          echo "Building ARM64 and ARMv7"
+          echo "Building ARM64 and ARMv7..."
 
           cargo ndk \
             --platform 23 \
@@ -311,7 +332,7 @@ jobs:
           echo "Rust build completed"
 
       # ==========================================
-      # 19. FLUTTER ANALYZE
+      # 20. FLUTTER ANALYZE
       # ==========================================
 
       - name: Flutter Analyze
@@ -319,7 +340,7 @@ jobs:
           flutter analyze
 
       # ==========================================
-      # 20. BUILD APK
+      # 21. BUILD APK
       # ==========================================
 
       - name: Build Android APKs
@@ -329,34 +350,27 @@ jobs:
             --split-per-abi
 
       # ==========================================
-      # 21. VERIFY APK
+      # 22. VERIFY APK
       # ==========================================
 
       - name: Verify APK outputs
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           ARM64="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
 
           ARM32="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
 
-          if [ ! -s "$ARM64" ]; then
-            echo "ERROR: ARM64 APK missing"
-            exit 1
-          fi
-
-          if [ ! -s "$ARM32" ]; then
-            echo "ERROR: ARMv7 APK missing"
-            exit 1
-          fi
+          test -s "$ARM64"
+          test -s "$ARM32"
 
           ls -lh "$ARM64" "$ARM32"
 
           echo "Both APKs verified"
 
       # ==========================================
-      # 22. UPLOAD ARTIFACTS
+      # 23. UPLOAD ARTIFACTS
       # ==========================================
 
       - name: Upload Android APK Artifacts
@@ -369,7 +383,7 @@ jobs:
           retention-days: 30
 
       # ==========================================
-      # 23. GITHUB RELEASE
+      # 24. GITHUB RELEASE
       # ==========================================
 
       - name: Create GitHub Release
