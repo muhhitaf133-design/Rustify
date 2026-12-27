@@ -1,3 +1,4 @@
+
 name: Build Android APK (Flutter + Rust)
 
 on:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
 
     env:
       ANDROID_API_LEVEL: 23
@@ -26,51 +27,40 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract project ZIP
+      # 2. Extract Rustify ZIP
       - name: Extract Rustify project ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          PREFERRED_ZIP="rustify-ytm-android-v5.8.0-fix.zip"
-          ZIP_FILE=""
+          PREFERRED_ZIP="rustify-ytm-android-v5.8.1.zip"
 
           if [ -f "$PREFERRED_ZIP" ]; then
-            ZIP_FILE="./$PREFERRED_ZIP"
-          else
-            ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' \
-              ! -name 'rustify-artifacts.zip' \
-              | sort -V | tail -n 1)
-          fi
+            TEMP_DIR="$(mktemp -d)"
+            trap 'rm -rf "$TEMP_DIR"' EXIT
 
-          if [ -n "$ZIP_FILE" ]; then
-            echo "Extracting: $ZIP_FILE"
+            unzip -q "$PREFERRED_ZIP" -d "$TEMP_DIR"
 
-            TEMP_DIR=$(mktemp -d)
-            unzip -q "$ZIP_FILE" -d "$TEMP_DIR"
-
-            PROJECT_ROOT=$(find "$TEMP_DIR" -type f \
-              -name pubspec.yaml -printf '%h\n' | head -n 1)
+            PROJECT_ROOT="$(find "$TEMP_DIR" -type f \
+              -name pubspec.yaml -printf '%h\n' | head -n 1)"
 
             if [ -z "$PROJECT_ROOT" ]; then
-              echo "ERROR: pubspec.yaml not found inside ZIP"
+              echo "ERROR: pubspec.yaml not found"
               exit 1
             fi
 
-            find "$PROJECT_ROOT" -mindepth 1 -maxdepth 1 \
+            find "$PROJECT_ROOT" \
+              -mindepth 1 -maxdepth 1 \
               ! -name '.github' \
-              -exec cp -a {} . \;
-
-            rm -rf "$TEMP_DIR"
+              -exec cp -a -t . -- {} +
 
           elif [ ! -f pubspec.yaml ]; then
-            echo "ERROR: Project ZIP or pubspec.yaml not found"
-            ls -la
+            echo "ERROR: Rustify project not found"
             exit 1
           fi
 
       # 3. Verify project
-      - name: Verify project structure
+      - name: Verify Rustify project
         shell: bash
         run: |
           set -euo pipefail
@@ -84,7 +74,7 @@ jobs:
 
           for FILE in "${REQUIRED_FILES[@]}"; do
             test -f "$FILE" || {
-              echo "ERROR: Missing file: $FILE"
+              echo "ERROR: Missing $FILE"
               exit 1
             }
             echo "OK: $FILE"
@@ -94,7 +84,6 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-
           sudo apt-get install -y \
             clang \
             libclang-dev \
@@ -123,8 +112,8 @@ jobs:
         with:
           packages: ''
 
-      # 8. Install SDK packages
-      - name: Install Android SDK packages
+      # 8. Install Android packages
+      - name: Install Android SDK and NDK
         shell: bash
         run: |
           set -euo pipefail
@@ -145,11 +134,7 @@ jobs:
 
           NDK_PATH="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
 
-          test -d "$NDK_PATH" || {
-            echo "ERROR: NDK not found: $NDK_PATH"
-            exit 1
-          }
-
+          test -d "$NDK_PATH"
           test -f "$NDK_PATH/source.properties"
 
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
@@ -195,35 +180,22 @@ jobs:
               --project-name ytm_rust_player .
           fi
 
-      # 15. Remove obsolete starter test
-      - name: Remove obsolete Flutter starter test
-        shell: bash
-        run: |
-          if [ -f test/widget_test.dart ] && \
-             grep -q 'MyApp' test/widget_test.dart && \
-             ! grep -q 'class MyApp' lib/main.dart; then
-
-            echo "Removing obsolete generated starter test"
-            rm test/widget_test.dart
-          fi
-
-      # 16. Configure Android
+      # 15. Configure Android
       - name: Configure Android
         run: |
           python3 scripts/configure_android.py
 
-      # 17. Flutter dependencies
+      # 16. Flutter dependencies
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
+        run: flutter pub get
 
-      # 18. Generate Rust bindings
-      - name: Generate Rust bindings
+      # 17. Generate Rust bindings
+      - name: Generate Flutter-Rust bindings
         run: |
           mkdir -p lib/src/rust
           flutter_rust_bridge_codegen generate
 
-      # 19. Verify NDK Clang
+      # 18. Verify NDK Clang
       - name: Verify NDK Clang
         shell: bash
         run: |
@@ -236,15 +208,15 @@ jobs:
 
           "$TOOLCHAIN/bin/clang" --version
 
-          printf '#include <sys/cdefs.h>\n' | \
+          printf '%s\n' '#include <sys/cdefs.h>' | \
             "$TOOLCHAIN/bin/clang" \
               --target=aarch64-linux-android23 \
               --sysroot="$SYSROOT" \
               -x c -fsyntax-only -
 
-          echo "NDK Clang header test passed"
+          echo "NDK Clang header check passed"
 
-      # 20. Build Rust ARM64 + ARMv7
+      # 19. Build Rust ARM64 + ARMv7
       - name: Build Rust ARM64 and ARMv7
         working-directory: rust
         shell: bash
@@ -266,10 +238,13 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build --release
 
+      # 20. Flutter tests
+      - name: Run Flutter tests
+        run: flutter test
+
       # 21. Flutter Analyze
       - name: Flutter Analyze
-        run: |
-          flutter analyze
+        run: flutter analyze
 
       # 22. Build APK
       - name: Build Android APKs
@@ -287,19 +262,12 @@ jobs:
           ARM64="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
           ARM32="build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk"
 
-          test -s "$ARM64" || {
-            echo "ERROR: ARM64 APK missing"
-            exit 1
-          }
-
-          test -s "$ARM32" || {
-            echo "ERROR: ARMv7 APK missing"
-            exit 1
-          }
+          test -s "$ARM64"
+          test -s "$ARM32"
 
           ls -lh "$ARM64" "$ARM32"
 
-      # 24. Upload APK
+      # 24. Upload artifacts
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
         with:
