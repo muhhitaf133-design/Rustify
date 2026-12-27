@@ -90,7 +90,7 @@ jobs:
           echo "Rustify project verified"
 
       # ==========================================
-      # 4. INSTALL LIBCLANG
+      # 4. INSTALL SYSTEM DEPENDENCIES
       # ==========================================
 
       - name: Install libclang
@@ -113,7 +113,7 @@ jobs:
           java-version: '17'
 
       # ==========================================
-      # 6. SETUP FLUTTER 3.29.3
+      # 6. SETUP FLUTTER
       # ==========================================
 
       - name: Setup Flutter
@@ -151,7 +151,7 @@ jobs:
           tool: cargo-ndk
 
       # ==========================================
-      # 10. INSTALL FRB CODEGEN 2.9.0
+      # 10. INSTALL FRB CODEGEN
       # ==========================================
 
       - name: Install FRB Codegen 2.9.0
@@ -237,6 +237,8 @@ jobs:
         working-directory: rust
         shell: bash
         run: |
+          set -euo pipefail
+
           SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 
           if [ ! -d "$SYSROOT" ]; then
@@ -244,14 +246,14 @@ jobs:
             exit 1
           fi
 
-          echo "Android NDK: $ANDROID_NDK_HOME"
-          echo "Sysroot: $SYSROOT"
+          echo "NDK: $ANDROID_NDK_HOME"
+          echo "SYSROOT: $SYSROOT"
 
           # ARM64 Android API 23
-          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android23 --sysroot=$SYSROOT"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android="--target=aarch64-linux-android23 --sysroot=$SYSROOT -D__ANDROID_MIN_SDK_VERSION__=23 -D__ANDROID_API__=23"
 
           # ARMv7 Android API 23
-          export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--target=armv7a-linux-androideabi23 --sysroot=$SYSROOT"
+          export BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi="--target=armv7a-linux-androideabi23 --sysroot=$SYSROOT -D__ANDROID_MIN_SDK_VERSION__=23 -D__ANDROID_API__=23"
 
           echo "ARM64 target configured"
           echo "ARMv7 target configured"
