@@ -5,7 +5,7 @@ use futures_util::{FutureExt, StreamExt};
 use rustypipe::client::RustyPipe;
 use rustypipe::model::TrackItem;
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -25,9 +25,11 @@ static PROXY_PORT: OnceCell<u16> = OnceCell::const_new();
 static PROXY_STREAMS: OnceLock<RwLock<HashMap<u64, Arc<TrackCacheState>>>> = OnceLock::new();
 static PROXY_HLS_STREAMS: OnceLock<RwLock<HashMap<u64, Arc<HlsCacheState>>>> = OnceLock::new();
 static IN_FLIGHT_RESOLVES: OnceLock<Mutex<HashMap<String, Arc<InFlightResolve>>>> = OnceLock::new();
+static WARM_QUEUE: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+static WARM_NOTIFY: OnceLock<Notify> = OnceLock::new();
+static WARM_WORKER_STARTED: AtomicBool = AtomicBool::new(false);
 static PROXY_COUNTER: AtomicU64 = AtomicU64::new(1);
 static FOREGROUND_ACTIVE: AtomicUsize = AtomicUsize::new(0);
-static LIST_WARM_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub(crate) struct InitialHeadStream {
@@ -113,6 +115,7 @@ struct TrackCacheState {
     token_id: u64,
     video_id: String,
     cache_path: PathBuf,
+    head_mem: Arc<Vec<u8>>,
     mime: String,
     clean_mime: String,
     extension: String,
@@ -338,9 +341,11 @@ pub async fn reset_network_session() -> Result<()> {
 fn spawn_network_prewarm() {
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(async {
-            let (_, _) = tokio::join!(
+            let (_, _, _, _) = tokio::join!(
+                ensure_local_proxy(),
                 crate::net_dns::prewarm_host("youtubei.googleapis.com"),
                 crate::net_dns::prewarm_host("music.youtube.com"),
+                crate::net_dns::prewarm_host("i.ytimg.com"),
             );
             if let Ok(http) = get_http_client() {
                 let _ = get_visitor_data(&http).await;
@@ -371,6 +376,14 @@ fn get_last_good_client_store() -> &'static RwLock<Option<&'static str>> {
 
 fn get_in_flight_resolve_store() -> &'static Mutex<HashMap<String, Arc<InFlightResolve>>> {
     IN_FLIGHT_RESOLVES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_warm_queue_store() -> &'static Mutex<VecDeque<String>> {
+    WARM_QUEUE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn get_warm_notify() -> &'static Notify {
+    WARM_NOTIFY.get_or_init(Notify::new)
 }
 
 fn get_stream_cache_dir() -> PathBuf {
@@ -743,7 +756,15 @@ async fn load_or_fetch_hls_segment(state: &Arc<HlsCacheState>, seg_idx: usize) -
         };
 
         if let Some(notify) = waiter_opt {
-            let _ = tokio::time::timeout(Duration::from_secs(15), notify.notified()).await;
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Ok(bytes) = fs::read(&seg_path).await {
+                if !bytes.is_empty() {
+                    return Ok(bytes);
+                }
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(15), notified).await;
             if let Ok(bytes) = fs::read(&seg_path).await {
                 if !bytes.is_empty() {
                     return Ok(bytes);
@@ -839,19 +860,26 @@ async fn background_prefetch_hls(state: Arc<HlsCacheState>) {
     let total = state.segment_count;
     let next_idx = Arc::new(AtomicUsize::new(0));
     let any_failed = Arc::new(AtomicBool::new(false));
+    let reached_end = Arc::new(AtomicBool::new(false));
 
     let mut handles = Vec::new();
     for _ in 0..3 {
         let st = Arc::clone(&state);
         let idx_counter = Arc::clone(&next_idx);
         let fail_flag = Arc::clone(&any_failed);
+        let end_flag = Arc::clone(&reached_end);
         handles.push(tokio::spawn(async move {
             loop {
                 if st.cancelled.load(Ordering::Acquire) {
                     break;
                 }
+                let full = st.target_full.load(Ordering::Acquire);
+                let limit = if full { total } else { total.min(2) };
                 let i = idx_counter.fetch_add(1, Ordering::Relaxed);
-                if i >= total {
+                if i >= limit {
+                    if full || limit >= total {
+                        end_flag.store(true, Ordering::Release);
+                    }
                     break;
                 }
                 if load_or_fetch_hls_segment(&st, i).await.is_err() {
@@ -868,7 +896,7 @@ async fn background_prefetch_hls(state: Arc<HlsCacheState>) {
     if !state.cancelled.load(Ordering::Acquire) {
         if any_failed.load(Ordering::Acquire) {
             state.failed.store(true, Ordering::Release);
-        } else {
+        } else if reached_end.load(Ordering::Acquire) && state.target_full.load(Ordering::Acquire) {
             state.completed.store(true, Ordering::Release);
         }
     }
@@ -906,6 +934,7 @@ async fn register_hls_proxy_stream(
         }
     }
 
+    let spawn_bg = seg_count > 1;
     let state = Arc::new(HlsCacheState {
         token_id,
         video_id: resolved.video_id,
@@ -924,12 +953,12 @@ async fn register_hls_proxy_stream(
         failed: AtomicBool::new(false),
         cancelled: AtomicBool::new(false),
         target_full: AtomicBool::new(target_full),
-        prefetch_running: AtomicBool::new(target_full && seg_count > 1),
+        prefetch_running: AtomicBool::new(spawn_bg),
     });
 
     {
         let mut map = get_hls_store().write().await;
-        while map.len() >= 16 {
+        while map.len() >= 24 {
             if let Some(&oldest_key) = map.keys().min() {
                 if let Some(removed) = map.remove(&oldest_key) {
                     removed.cancelled.store(true, Ordering::Release);
@@ -942,7 +971,7 @@ async fn register_hls_proxy_stream(
         map.insert(token_id, Arc::clone(&state));
     }
 
-    if target_full && seg_count > 1 {
+    if spawn_bg {
         tokio::spawn(background_prefetch_hls(Arc::clone(&state)));
     }
 
@@ -1162,7 +1191,18 @@ async fn background_prefetch_track(
         }
     };
 
-    let mut file = match OpenOptions::new().write(true).open(&state.cache_path).await {
+    if state.cache_path.parent().is_some() {
+        if let Some(parent) = state.cache_path.parent() {
+            let _ = fs::create_dir_all(parent).await;
+        }
+    }
+
+    let mut file = match OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(&state.cache_path)
+        .await
+    {
         Ok(f) => f,
         Err(_) => {
             state.failed.store(true, Ordering::Release);
@@ -1171,7 +1211,19 @@ async fn background_prefetch_track(
         }
     };
 
-    let mut cursor = state.downloaded.load(Ordering::Acquire);
+    let mem_len = state.head_mem.len() as u64;
+    let file_len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
+    if file_len < mem_len && !state.head_mem.is_empty() {
+        if file.seek(SeekFrom::Start(0)).await.is_err()
+            || file.write_all(&state.head_mem).await.is_err()
+        {
+            state.failed.store(true, Ordering::Release);
+            state.notify.notify_waiters();
+            return;
+        }
+    }
+
+    let mut cursor = state.downloaded.load(Ordering::Acquire).max(mem_len);
     if file.seek(SeekFrom::Start(cursor)).await.is_err() {
         state.failed.store(true, Ordering::Release);
         state.notify.notify_waiters();
@@ -1196,7 +1248,7 @@ async fn background_prefetch_track(
                     cursor += take as u64;
                     state.downloaded.store(cursor, Ordering::Release);
                     state.notify.notify_waiters();
-                    if !state.target_full.load(Ordering::Acquire) && cursor >= 131_072 {
+                    if !state.target_full.load(Ordering::Acquire) && cursor >= 262_144 {
                         break;
                     }
                 }
@@ -1225,7 +1277,7 @@ async fn background_prefetch_track(
         if state.cancelled.load(Ordering::Acquire) {
             return;
         }
-        if !state.target_full.load(Ordering::Acquire) && cursor >= 131_072 {
+        if !state.target_full.load(Ordering::Acquire) && cursor >= 262_144 {
             return;
         }
 
@@ -1560,37 +1612,70 @@ async fn handle_proxy_connection(mut socket: TcpStream) -> Result<()> {
         return Ok(());
     }
 
-    let mut file_reader = fs::File::open(&state.cache_path).await?;
+    let mut file_reader: Option<fs::File> = None;
     let mut cursor = start;
     let mut read_buf = vec![0u8; 32_768];
     let mut wait_cycles: u32 = 0;
 
     while cursor <= end {
+        let mem_len = state.head_mem.len() as u64;
+        if cursor < mem_len {
+            wait_cycles = 0;
+            let slice_end = (mem_len - 1).min(end) as usize;
+            let slice = &state.head_mem[cursor as usize..=slice_end];
+            if socket.write_all(slice).await.is_err() {
+                return Ok(());
+            }
+            cursor = (slice_end as u64) + 1;
+            continue;
+        }
+
         let avail = state.downloaded.load(Ordering::Acquire);
 
         if cursor < avail {
             wait_cycles = 0;
-            let to_read = (avail - cursor)
-                .min(end - cursor + 1)
-                .min(read_buf.len() as u64) as usize;
-            file_reader.seek(SeekFrom::Start(cursor)).await?;
-            let n = file_reader.read(&mut read_buf[..to_read]).await?;
-            if n == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+            if file_reader.is_none() {
+                match fs::File::open(&state.cache_path).await {
+                    Ok(f) => file_reader = Some(f),
+                    Err(_) => {
+                        match stream_direct_range_to_socket(&http, &state, &mut socket, cursor, end)
+                            .await
+                        {
+                            Ok(new_cursor) => {
+                                if new_cursor <= cursor {
+                                    return Ok(());
+                                }
+                                cursor = new_cursor;
+                                continue;
+                            }
+                            Err(_) => return Ok(()),
+                        }
+                    }
+                }
+            }
+            if let Some(ref mut fr) = file_reader {
+                let to_read = (avail - cursor)
+                    .min(end - cursor + 1)
+                    .min(read_buf.len() as u64) as usize;
+                fr.seek(SeekFrom::Start(cursor)).await?;
+                let n = fr.read(&mut read_buf[..to_read]).await?;
+                if n == 0 {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    continue;
+                }
+                if socket.write_all(&read_buf[..n]).await.is_err() {
+                    return Ok(());
+                }
+                cursor += n as u64;
                 continue;
             }
-            if socket.write_all(&read_buf[..n]).await.is_err() {
-                return Ok(());
-            }
-            cursor += n as u64;
-            continue;
         }
 
         let bg_failed = state.failed.load(Ordering::Acquire);
         let bg_done = state.completed.load(Ordering::Acquire);
-        let far_ahead = cursor > avail.saturating_add(393_216);
+        let far_ahead = cursor > avail.saturating_add(65_536);
 
-        if bg_failed || bg_done || far_ahead || wait_cycles >= 20 {
+        if bg_failed || bg_done || far_ahead || wait_cycles >= 10 {
             wait_cycles = 0;
             match stream_direct_range_to_socket(&http, &state, &mut socket, cursor, end).await {
                 Ok(new_cursor) => {
@@ -1611,7 +1696,7 @@ async fn handle_proxy_connection(mut socket: TcpStream) -> Result<()> {
         if state.downloaded.load(Ordering::Acquire) > cursor {
             continue;
         }
-        let _ = tokio::time::timeout(Duration::from_millis(120), notified).await;
+        let _ = tokio::time::timeout(Duration::from_millis(60), notified).await;
     }
 
     let _ = socket.flush().await;
@@ -1660,22 +1745,9 @@ async fn register_proxy_stream(
 ) -> Result<AudioStreamInfo> {
     let port = ensure_local_proxy().await?;
     let cache_dir = get_stream_cache_dir();
-    fs::create_dir_all(&cache_dir)
-        .await
-        .context("Gagal membuat folder stream_cache")?;
 
     let token_id = PROXY_COUNTER.fetch_add(1, Ordering::Relaxed);
     let cache_path = cache_dir.join(format!("track_{}.{}", token_id, resolved.extension));
-
-    {
-        let mut f = fs::File::create(&cache_path)
-            .await
-            .context("Gagal membuat file cache audio")?;
-        if !resolved.head_bytes.is_empty() {
-            f.write_all(&resolved.head_bytes).await?;
-            f.flush().await?;
-        }
-    }
 
     let safe_ua = if resolved.user_agent.is_empty() {
         "Rustify/3.5".to_string()
@@ -1683,7 +1755,8 @@ async fn register_proxy_stream(
         resolved.user_agent.clone()
     };
 
-    let initial_downloaded = resolved.head_bytes.len() as u64;
+    let head_mem = Arc::new(resolved.head_bytes);
+    let initial_downloaded = head_mem.len() as u64;
     let is_already_complete =
         resolved.total_len > 0 && initial_downloaded >= resolved.total_len;
 
@@ -1700,7 +1773,8 @@ async fn register_proxy_stream(
     let state = Arc::new(TrackCacheState {
         token_id,
         video_id: resolved.video_id,
-        cache_path,
+        cache_path: cache_path.clone(),
+        head_mem: Arc::clone(&head_mem),
         mime: resolved.mime.clone(),
         clean_mime: resolved.clean_mime,
         extension: resolved.extension.clone(),
@@ -1725,7 +1799,7 @@ async fn register_proxy_stream(
 
     {
         let mut map = get_proxy_store().write().await;
-        while map.len() >= 24 {
+        while map.len() >= 48 {
             if let Some(&oldest_key) = map.keys().min() {
                 if let Some(removed) = map.remove(&oldest_key) {
                     removed.cancelled.store(true, Ordering::Release);
@@ -1740,8 +1814,15 @@ async fn register_proxy_stream(
 
     if should_spawn {
         tokio::spawn(background_prefetch_track(Arc::clone(&state), initial_stream));
+    } else if !head_mem.is_empty() {
+        tokio::spawn(async move {
+            if let Some(parent) = cache_path.parent() {
+                let _ = fs::create_dir_all(parent).await;
+            }
+            let _ = fs::write(&cache_path, &*head_mem).await;
+        });
     }
-    tokio::spawn(prune_old_stream_cache(12));
+    tokio::spawn(prune_old_stream_cache(32));
 
     let local_url = format!(
         "http://127.0.0.1:{}/stream/{}.{}",
@@ -2245,7 +2326,7 @@ async fn resolve_and_verify_hls(
         return Err(anyhow!("HLS segmen kosong"));
     }
 
-    // Verify FIRST segment, LAST segment, and init map concurrently in 1 RTT!
+    // Verify FIRST segment and init map concurrently in 1 RTT without blocking on tail segment.
     let first_fut = async {
         let seg = fetch_segment_bytes_retry(
             http,
@@ -2261,22 +2342,6 @@ async fn resolve_and_verify_hls(
         Ok(seg)
     };
 
-    let last_fut = async {
-        if segments.len() > 1 {
-            let last_spec = &segments[segments.len() - 1];
-            let last_seg =
-                fetch_segment_bytes_retry(http, &last_spec.url, last_spec.byte_range, user_agent)
-                    .await
-                    .context("HLS segmen akhir 403")?;
-            if last_seg.len() < 64 {
-                return Err(anyhow!("HLS segmen akhir kosong"));
-            }
-            Ok(Some(last_seg))
-        } else {
-            Ok(None)
-        }
-    };
-
     let map_fut = async {
         if let Some(ref map_u) = init_map_url {
             Ok(Some(
@@ -2287,8 +2352,7 @@ async fn resolve_and_verify_hls(
         }
     };
 
-    let (first_seg, last_seg_bytes, init_map_bytes) =
-        tokio::try_join!(first_fut, last_fut, map_fut)?;
+    let (first_seg, init_map_bytes) = tokio::try_join!(first_fut, map_fut)?;
 
     let seg_ext = detect_hls_seg_ext(&first_seg, init_map_url.is_some()).to_string();
 
@@ -2301,7 +2365,7 @@ async fn resolve_and_verify_hls(
         init_map_range,
         init_map_bytes,
         first_seg_bytes: first_seg,
-        last_seg_bytes,
+        last_seg_bytes: None,
         segments,
         target_duration,
         seg_ext,
@@ -2389,8 +2453,10 @@ async fn probe_stream_url_strict(
     user_agent: &str,
     fallback_len: u64,
     initial_chunk_bytes: u64,
+    verify_tail: bool,
 ) -> Result<ProbeOutcome> {
     let req_end = initial_chunk_bytes.max(16_384).saturating_sub(1);
+    let head_target = (initial_chunk_bytes as usize).clamp(16_384, 65_536);
     let range_hdr = format!("bytes=0-{}", req_end);
 
     let head_fut = async {
@@ -2432,7 +2498,7 @@ async fn probe_stream_url_strict(
             }
         }
 
-        let mut head: Vec<u8> = Vec::with_capacity(32_768);
+        let mut head: Vec<u8> = Vec::with_capacity(head_target);
         let mut eof = false;
         loop {
             match resp.chunk().await.context("gagal baca byte probe")? {
@@ -2441,7 +2507,7 @@ async fn probe_stream_url_strict(
                         continue;
                     }
                     head.extend_from_slice(&chunk);
-                    if head.len() >= 16_384 {
+                    if head.len() >= head_target {
                         break;
                     }
                 }
@@ -2484,11 +2550,21 @@ async fn probe_stream_url_strict(
     };
 
     let timed_head = async {
-        match tokio::time::timeout(Duration::from_millis(4500), head_fut).await {
+        match tokio::time::timeout(Duration::from_millis(3200), head_fut).await {
             Ok(res) => res,
             Err(_) => Err(anyhow!("head probe timeout")),
         }
     };
+
+    if !verify_tail {
+        let (total_len, head, initial_stream) = timed_head.await?;
+        return Ok(ProbeOutcome {
+            total_len,
+            head_bytes: head,
+            use_range_query: false,
+            initial_stream,
+        });
+    }
 
     if fallback_len > 65_536 {
         let ((total_len, head, initial_stream), use_range_query) = tokio::try_join!(
@@ -2532,6 +2608,7 @@ async fn try_innertube_client(
     visitor_data: Option<&str>,
     allow_hls: bool,
     initial_chunk_bytes: u64,
+    verify_tail: bool,
 ) -> InnertubeResult {
     let make_err = |msg: String| InnertubeResult {
         verified_stream: None,
@@ -2587,11 +2664,12 @@ async fn try_innertube_client(
         req = req.header("X-Goog-Visitor-Id", vd);
     }
 
-    let resp = match tokio::time::timeout(Duration::from_secs(5), req.json(&payload).send()).await {
-        Ok(Ok(r)) => r,
-        Ok(Err(e)) => return make_err(format!("request gagal: {}", e)),
-        Err(_) => return make_err("Innertube timeout".to_string()),
-    };
+    let resp =
+        match tokio::time::timeout(Duration::from_millis(3200), req.json(&payload).send()).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return make_err(format!("request gagal: {}", e)),
+            Err(_) => return make_err("Innertube timeout".to_string()),
+        };
 
     if !resp.status().is_success() {
         return make_err(format!("Innertube HTTP {}", resp.status().as_u16()));
@@ -2680,39 +2758,124 @@ async fn try_innertube_client(
         "probe gagal".to_string()
     };
 
-    for (_, _, bitrate, itag, content_len, url, mime) in candidates.into_iter().take(2) {
-        match probe_stream_url_strict(
-            http,
-            &url,
-            cfg.user_agent,
-            content_len,
-            initial_chunk_bytes,
-        )
-        .await
-        {
-            Ok(outcome) => {
-                return InnertubeResult {
-                    verified_stream: Some(ResolvedDirectStream {
-                        video_id: video_id.to_string(),
-                        url,
-                        user_agent: cfg.user_agent.to_string(),
-                        client_label: cfg.label.to_string(),
-                        clean_mime: clean_mime_type(&mime).to_string(),
-                        extension: extension_from_mime(&mime),
-                        mime,
-                        bitrate,
-                        itag,
-                        total_len: outcome.total_len,
-                        use_range_query: outcome.use_range_query,
-                        head_bytes: outcome.head_bytes,
-                        initial_stream: outcome.initial_stream,
-                    }),
-                    verified_hls: None,
-                    err_msg: String::new(),
-                };
+    let mut top = candidates.into_iter().take(2);
+    if let Some((_, _, bitrate0, itag0, len0, url0, mime0)) = top.next() {
+        let probe0 = async move {
+            let outcome = probe_stream_url_strict(
+                http,
+                &url0,
+                cfg.user_agent,
+                len0,
+                initial_chunk_bytes,
+                verify_tail,
+            )
+            .await?;
+            Ok::<ResolvedDirectStream, anyhow::Error>(ResolvedDirectStream {
+                video_id: video_id.to_string(),
+                url: url0,
+                user_agent: cfg.user_agent.to_string(),
+                client_label: cfg.label.to_string(),
+                clean_mime: clean_mime_type(&mime0).to_string(),
+                extension: extension_from_mime(&mime0),
+                mime: mime0,
+                bitrate: bitrate0,
+                itag: itag0,
+                total_len: outcome.total_len,
+                use_range_query: outcome.use_range_query,
+                head_bytes: outcome.head_bytes,
+                initial_stream: outcome.initial_stream,
+            })
+        }
+        .boxed();
+
+        if let Some((_, _, bitrate1, itag1, len1, url1, mime1)) = top.next() {
+            let mut fut0 = probe0;
+            let mut done0 = false;
+            tokio::select! {
+                res0 = &mut fut0 => {
+                    done0 = true;
+                    match res0 {
+                        Ok(stream) => {
+                            return InnertubeResult {
+                                verified_stream: Some(stream),
+                                verified_hls: None,
+                                err_msg: String::new(),
+                            };
+                        }
+                        Err(e) => {
+                            last_err = e.to_string();
+                        }
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(120)) => {}
             }
-            Err(e) => {
-                last_err = e.to_string();
+
+            let fut1 = async move {
+                let outcome = probe_stream_url_strict(
+                    http,
+                    &url1,
+                    cfg.user_agent,
+                    len1,
+                    initial_chunk_bytes,
+                    verify_tail,
+                )
+                .await?;
+                Ok::<ResolvedDirectStream, anyhow::Error>(ResolvedDirectStream {
+                    video_id: video_id.to_string(),
+                    url: url1,
+                    user_agent: cfg.user_agent.to_string(),
+                    client_label: cfg.label.to_string(),
+                    clean_mime: clean_mime_type(&mime1).to_string(),
+                    extension: extension_from_mime(&mime1),
+                    mime: mime1,
+                    bitrate: bitrate1,
+                    itag: itag1,
+                    total_len: outcome.total_len,
+                    use_range_query: outcome.use_range_query,
+                    head_bytes: outcome.head_bytes,
+                    initial_stream: outcome.initial_stream,
+                })
+            }
+            .boxed();
+
+            if done0 {
+                match fut1.await {
+                    Ok(stream) => {
+                        return InnertubeResult {
+                            verified_stream: Some(stream),
+                            verified_hls: None,
+                            err_msg: String::new(),
+                        };
+                    }
+                    Err(e) => last_err = e.to_string(),
+                }
+            } else {
+                let mut race = FuturesUnordered::new();
+                race.push(fut0);
+                race.push(fut1);
+                while let Some(res) = race.next().await {
+                    match res {
+                        Ok(stream) => {
+                            return InnertubeResult {
+                                verified_stream: Some(stream),
+                                verified_hls: None,
+                                err_msg: String::new(),
+                            };
+                        }
+                        Err(e) => last_err = e.to_string(),
+                    }
+                }
+            }
+        } else {
+            match probe0.await {
+                Ok(stream) => {
+                    return InnertubeResult {
+                        verified_stream: Some(stream),
+                        verified_hls: None,
+                        err_msg: String::new(),
+                    };
+                }
+                Err(e) => last_err = e.to_string(),
             }
         }
     }
@@ -2743,11 +2906,12 @@ async fn try_one_piped(
     http: &reqwest::Client,
     base: &str,
     video_id: &str,
+    verify_tail: bool,
 ) -> Option<ResolvedDirectStream> {
     let ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36";
     let api_url = format!("{}/streams/{}", base, video_id);
     let resp = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(4),
         http.get(&api_url).header("User-Agent", ua).send(),
     )
     .await
@@ -2777,7 +2941,9 @@ async fn try_one_piped(
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     for (_, bitrate, content_len, url, mime) in candidates.into_iter().take(2) {
-        if let Ok(outcome) = probe_stream_url_strict(http, &url, ua, content_len, 262_144).await {
+        if let Ok(outcome) =
+            probe_stream_url_strict(http, &url, ua, content_len, 262_144, verify_tail).await
+        {
             return Some(ResolvedDirectStream {
                 video_id: video_id.to_string(),
                 url,
@@ -2789,7 +2955,7 @@ async fn try_one_piped(
                 bitrate,
                 itag: 0,
                 total_len: outcome.total_len,
-                use_range_query: false,
+                use_range_query: outcome.use_range_query,
                 head_bytes: outcome.head_bytes,
                 initial_stream: outcome.initial_stream,
             });
@@ -2802,11 +2968,12 @@ async fn try_one_invidious(
     http: &reqwest::Client,
     base: &str,
     video_id: &str,
+    verify_tail: bool,
 ) -> Option<ResolvedDirectStream> {
     let ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/133.0.0.0 Mobile Safari/537.36";
     let api_url = format!("{}/api/v1/videos/{}?fields=adaptiveFormats", base, video_id);
     let resp = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(4),
         http.get(&api_url).header("User-Agent", ua).send(),
     )
     .await
@@ -2852,7 +3019,9 @@ async fn try_one_invidious(
     }
     candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
     for (_, bitrate, itag, content_len, url, mime) in candidates.into_iter().take(2) {
-        if let Ok(outcome) = probe_stream_url_strict(http, &url, ua, content_len, 262_144).await {
+        if let Ok(outcome) =
+            probe_stream_url_strict(http, &url, ua, content_len, 262_144, verify_tail).await
+        {
             return Some(ResolvedDirectStream {
                 video_id: video_id.to_string(),
                 url,
@@ -2864,7 +3033,7 @@ async fn try_one_invidious(
                 bitrate,
                 itag,
                 total_len: outcome.total_len,
-                use_range_query: false,
+                use_range_query: outcome.use_range_query,
                 head_bytes: outcome.head_bytes,
                 initial_stream: outcome.initial_stream,
             });
@@ -2904,15 +3073,16 @@ async fn get_piped_list(http: &reqwest::Client) -> Vec<String> {
 async fn try_third_party_proxies_concurrent(
     http: &reqwest::Client,
     video_id: &str,
+    verify_tail: bool,
 ) -> Option<ResolvedDirectStream> {
     let (inv_list, piped_list) =
         tokio::join!(get_healthy_invidious_list(http), get_piped_list(http));
     let mut tasks = FuturesUnordered::new();
     for base in &piped_list {
-        tasks.push(try_one_piped(http, base, video_id).left_future());
+        tasks.push(try_one_piped(http, base, video_id, verify_tail).left_future());
     }
     for base in &inv_list {
-        tasks.push(try_one_invidious(http, base, video_id).right_future());
+        tasks.push(try_one_invidious(http, base, video_id, verify_tail).right_future());
     }
     // Berhenti pada server pertama yang berhasil, tidak menunggu yang lambat.
     let first = async {
@@ -2923,7 +3093,7 @@ async fn try_third_party_proxies_concurrent(
         }
         None
     };
-    tokio::time::timeout(Duration::from_secs(20), first)
+    tokio::time::timeout(Duration::from_secs(16), first)
         .await
         .ok()
         .flatten()
@@ -2932,6 +3102,7 @@ async fn try_third_party_proxies_concurrent(
 async fn try_rustypipe_client(
     http: &reqwest::Client,
     video_id: &str,
+    verify_tail: bool,
 ) -> Result<ResolvedDirectStream> {
     let rp = get_client()?;
     let player = rp.query().player(video_id).await.context("query gagal")?;
@@ -2954,7 +3125,7 @@ async fn try_rustypipe_client(
 
     for s in streams.iter().take(2) {
         for ua in fallback_uas {
-            match probe_stream_url_strict(http, &s.url, ua, 0, 262_144).await {
+            match probe_stream_url_strict(http, &s.url, ua, 0, 262_144, verify_tail).await {
                 Ok(outcome) => {
                     return Ok(ResolvedDirectStream {
                         video_id: video_id.to_string(),
@@ -3020,7 +3191,8 @@ async fn resolve_stream_internal(
     Option<ResolvedHlsStream>,
     String,
 ) {
-    resolve_stream_internal_sized(video_id, preferred_itag, skip_clients, allow_hls, 262_144).await
+    resolve_stream_internal_sized(video_id, preferred_itag, skip_clients, allow_hls, 262_144, true)
+        .await
 }
 
 async fn resolve_stream_internal_sized(
@@ -3029,6 +3201,7 @@ async fn resolve_stream_internal_sized(
     skip_clients: &[String],
     allow_hls: bool,
     initial_chunk_bytes: u64,
+    verify_tail: bool,
 ) -> (
     Option<ResolvedDirectStream>,
     Option<ResolvedHlsStream>,
@@ -3039,22 +3212,23 @@ async fn resolve_stream_internal_sized(
         Err(e) => return (None, None, e.to_string()),
     };
 
-    // Use cached visitorData immediately (0ms); cap cold fetch to 750ms so it never stalls startup.
-    let cached_vd = {
+    // Never block startup on cold visitorData: use cached immediately or refresh in background.
+    let visitor_data = {
         let guard = get_visitor_store().read().await;
         guard.clone().filter(|v| !v.is_empty())
     };
-    let visitor_data = match cached_vd {
-        Some(vd) => Some(vd),
-        None => tokio::time::timeout(Duration::from_millis(750), get_visitor_data(&http))
-            .await
-            .ok()
-            .flatten(),
-    };
+    if visitor_data.is_none() {
+        let http_bg = http.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = get_visitor_data(&http_bg).await;
+            });
+        }
+    }
     let vd_ref = visitor_data.as_deref();
     let mut errors: Vec<String> = Vec::new();
 
-    // 1. Order Innertube clients with LAST_GOOD_CLIENT first, hedge backups after 850ms.
+    // 1. Order Innertube clients with LAST_GOOD_CLIENT first, fast hedge backups (100-220ms).
     let last_good = *get_last_good_client_store().read().await;
     let mut clients: Vec<&InnertubeClientCfg> = Vec::with_capacity(INNERTUBE_CLIENTS.len());
     if let Some(lg) = last_good {
@@ -3082,8 +3256,10 @@ async fn resolve_stream_internal_sized(
             vd_ref,
             allow_hls,
             initial_chunk_bytes,
+            verify_tail,
         ));
         let mut primary_done = false;
+        let hedge_ms = if last_good.is_some() { 220 } else { 100 };
 
         tokio::select! {
             res = &mut primary_fut => {
@@ -3098,7 +3274,7 @@ async fn resolve_stream_internal_sized(
                 }
                 errors.push(format!("{}: {}", primary_cfg.label, res.err_msg));
             }
-            _ = tokio::time::sleep(Duration::from_millis(850)) => {}
+            _ = tokio::time::sleep(Duration::from_millis(hedge_ms)) => {}
         }
 
         if clients.len() > 1 || !primary_done {
@@ -3120,6 +3296,7 @@ async fn resolve_stream_internal_sized(
                             vd_owned.as_deref(),
                             allow_hls,
                             initial_chunk_bytes,
+                            verify_tail,
                         )
                         .await;
                         (cfg.label, r)
@@ -3150,8 +3327,9 @@ async fn resolve_stream_internal_sized(
 
     match (allow_rp, allow_proxy) {
         (true, true) => {
-            let mut rp_fut = Box::pin(try_rustypipe_client(&http, video_id)).fuse();
-            let mut px_fut = Box::pin(try_third_party_proxies_concurrent(&http, video_id)).fuse();
+            let mut rp_fut = Box::pin(try_rustypipe_client(&http, video_id, verify_tail)).fuse();
+            let mut px_fut =
+                Box::pin(try_third_party_proxies_concurrent(&http, video_id, verify_tail)).fuse();
             loop {
                 tokio::select! {
                     rp_res = &mut rp_fut, if !rp_fut.is_terminated() => {
@@ -3170,12 +3348,14 @@ async fn resolve_stream_internal_sized(
                 }
             }
         }
-        (true, false) => match try_rustypipe_client(&http, video_id).await {
+        (true, false) => match try_rustypipe_client(&http, video_id, verify_tail).await {
             Ok(v) => return (Some(v), None, String::new()),
             Err(e) => errors.push(format!("RUSTYPIPE: {}", e)),
         },
         (false, true) => {
-            if let Some(resolved) = try_third_party_proxies_concurrent(&http, video_id).await {
+            if let Some(resolved) =
+                try_third_party_proxies_concurrent(&http, video_id, verify_tail).await
+            {
                 return (Some(resolved), None, String::new());
             }
             errors.push("PROXY_API: gagal".to_string());
@@ -3203,7 +3383,7 @@ async fn find_cached_stream(
                     && !s.failed.load(Ordering::Acquire)
                     && !s.cancelled.load(Ordering::Acquire)
                     && s.downloaded.load(Ordering::Acquire) > 0
-                    && s.cache_path.exists()
+                    && (!s.head_mem.is_empty() || s.cache_path.exists())
                     && (s.completed.load(Ordering::Acquire)
                         || s.created_at.elapsed() < Duration::from_secs(1800))
             })
@@ -3335,8 +3515,15 @@ async fn resolve_or_reuse_stream(video_id: String, target_full: bool) -> Result<
 
     let resolve_res: Result<AudioStreamInfo> = async {
         let initial_bytes = if target_full { 262_144 } else { 131_072 };
-        let (direct, hls, err) =
-            resolve_stream_internal_sized(&video_id, None, &[], true, initial_bytes).await;
+        let (direct, hls, err) = resolve_stream_internal_sized(
+            &video_id,
+            None,
+            &[],
+            true,
+            initial_bytes,
+            false,
+        )
+        .await;
         let wants_full = target_full || entry.promote_full.load(Ordering::Acquire);
         if let Some(resolved) = direct {
             return register_proxy_stream(resolved, wants_full).await;
@@ -3364,6 +3551,15 @@ async fn resolve_or_reuse_stream(video_id: String, target_full: bool) -> Result<
     resolve_res
 }
 
+pub async fn get_cached_audio_stream(video_id: String) -> Option<AudioStreamInfo> {
+    let port = PROXY_PORT.get().copied()?;
+    let trimmed = video_id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    find_cached_stream(trimmed, port, true).await
+}
+
 pub async fn get_audio_stream(video_id: String) -> Result<AudioStreamInfo> {
     resolve_or_reuse_stream(video_id, true).await
 }
@@ -3377,55 +3573,30 @@ pub async fn warm_audio_stream(video_id: String) -> Result<()> {
     Ok(())
 }
 
-pub async fn warm_audio_streams(video_ids: Vec<String>) -> Result<()> {
-    let gen = LIST_WARM_GEN.fetch_add(1, Ordering::AcqRel) + 1;
-    let mut unique = Vec::new();
-    for id in video_ids {
-        let t = id.trim().to_string();
-        if !t.is_empty() && !unique.contains(&t) {
-            unique.push(t);
-            if unique.len() >= 4 {
-                break;
-            }
-        }
+fn ensure_warm_worker_started() {
+    if WARM_WORKER_STARTED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
     }
-    if unique.is_empty() {
-        return Ok(());
-    }
-
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(async move {
-            // Brief debounce so immediate user taps take priority without competing.
-            tokio::time::sleep(Duration::from_millis(180)).await;
-            if LIST_WARM_GEN.load(Ordering::Acquire) != gen {
-                return;
-            }
-
-            let port = match ensure_local_proxy().await {
-                Ok(p) => p,
-                Err(_) => return,
-            };
-
-            let mut iter = unique.into_iter();
             let mut active = FuturesUnordered::new();
+            let notify = get_warm_notify();
 
             loop {
-                if LIST_WARM_GEN.load(Ordering::Acquire) != gen {
-                    break;
-                }
-                while active.len() < 2 {
-                    while FOREGROUND_ACTIVE.load(Ordering::Acquire) > 0 {
-                        if LIST_WARM_GEN.load(Ordering::Acquire) != gen {
-                            return;
+                while active.len() < 3 && FOREGROUND_ACTIVE.load(Ordering::Acquire) == 0 {
+                    let next_id = {
+                        let mut q = get_warm_queue_store().lock().await;
+                        q.pop_front()
+                    };
+                    let Some(id) = next_id else { break };
+
+                    if let Ok(port) = ensure_local_proxy().await {
+                        if find_cached_stream(&id, port, false).await.is_some() {
+                            continue;
                         }
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                    if LIST_WARM_GEN.load(Ordering::Acquire) != gen {
-                        return;
-                    }
-                    let Some(id) = iter.next() else { break };
-                    if find_cached_stream(&id, port, false).await.is_some() {
-                        continue;
                     }
                     let already_inflight = {
                         let map = get_in_flight_resolve_store().lock().await;
@@ -3438,14 +3609,62 @@ pub async fn warm_audio_streams(video_ids: Vec<String>) -> Result<()> {
                         let _ = resolve_or_reuse_stream(id, false).await;
                     });
                 }
-                if active.is_empty() {
-                    break;
+
+                if !active.is_empty() {
+                    let _ = active.next().await;
+                    continue;
                 }
-                let _ = active.next().await;
+
+                if FOREGROUND_ACTIVE.load(Ordering::Acquire) > 0 {
+                    let has_more = !get_warm_queue_store().lock().await.is_empty();
+                    if has_more {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        continue;
+                    }
+                }
+
+                let notified = notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if !get_warm_queue_store().lock().await.is_empty() {
+                    continue;
+                }
+                notified.await;
             }
         });
+    } else {
+        WARM_WORKER_STARTED.store(false, Ordering::Release);
+    }
+}
+
+pub async fn warm_audio_streams(video_ids: Vec<String>) -> Result<()> {
+    let mut unique = Vec::new();
+    for id in video_ids {
+        let t = id.trim().to_string();
+        if !t.is_empty() && !unique.contains(&t) {
+            unique.push(t);
+            if unique.len() >= 12 {
+                break;
+            }
+        }
+    }
+    if unique.is_empty() {
+        return Ok(());
     }
 
+    {
+        let mut q = get_warm_queue_store().lock().await;
+        for id in unique.into_iter().rev() {
+            q.retain(|existing| existing != &id);
+            q.push_front(id);
+        }
+        while q.len() > 28 {
+            q.pop_back();
+        }
+    }
+
+    ensure_warm_worker_started();
+    get_warm_notify().notify_waiters();
     Ok(())
 }
 

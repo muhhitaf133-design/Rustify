@@ -265,7 +265,17 @@ impl RustifyDnsResolver {
 
             if let Some(notify) = waiter {
                 let notified = notify.notified();
-                let _ = tokio::time::timeout(Duration::from_secs(3), notified).await;
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                {
+                    let map = self.cache.read().await;
+                    if let Some(entry) = map.get(&cache_key) {
+                        if Instant::now() < entry.expires_at && !entry.ips.is_empty() {
+                            return Ok(entry.ips.clone());
+                        }
+                    }
+                }
+                let _ = tokio::time::timeout(Duration::from_secs(2), notified).await;
                 let map = self.cache.read().await;
                 if let Some(entry) = map.get(&cache_key) {
                     if Instant::now() < entry.expires_at && !entry.ips.is_empty() {
@@ -278,14 +288,51 @@ impl RustifyDnsResolver {
         }
 
         let lookup_res = async {
-            let ips = if provider != DohProvider::System {
-                if let Some(doh_ips) = self.resolve_via_doh(host, provider, force_ipv4).await {
-                    doh_ips
-                } else {
-                    Self::resolve_via_system(host, force_ipv4).await?
+            let ips = match provider {
+                DohProvider::Auto => {
+                    let mut doh_fut = Box::pin(self.resolve_via_doh(host, provider, force_ipv4));
+                    tokio::select! {
+                        doh_res = &mut doh_fut => {
+                            if let Some(doh_ips) = doh_res {
+                                doh_ips
+                            } else {
+                                Self::resolve_via_system(host, force_ipv4).await?
+                            }
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(80)) => {
+                            let mut sys_fut = Box::pin(Self::resolve_via_system(host, force_ipv4));
+                            tokio::select! {
+                                doh_res = &mut doh_fut => {
+                                    if let Some(doh_ips) = doh_res {
+                                        doh_ips
+                                    } else {
+                                        sys_fut.await?
+                                    }
+                                }
+                                sys_res = &mut sys_fut => {
+                                    match sys_res {
+                                        Ok(sys_ips) => sys_ips,
+                                        Err(sys_err) => {
+                                            if let Some(doh_ips) = doh_fut.await {
+                                                doh_ips
+                                            } else {
+                                                return Err(sys_err);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            } else {
-                Self::resolve_via_system(host, force_ipv4).await?
+                DohProvider::Cloudflare | DohProvider::Google => {
+                    if let Some(doh_ips) = self.resolve_via_doh(host, provider, force_ipv4).await {
+                        doh_ips
+                    } else {
+                        Self::resolve_via_system(host, force_ipv4).await?
+                    }
+                }
+                DohProvider::System => Self::resolve_via_system(host, force_ipv4).await?,
             };
 
             {

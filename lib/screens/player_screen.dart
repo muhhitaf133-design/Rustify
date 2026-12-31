@@ -935,6 +935,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _showQueueSheet(BuildContext context) {
     final p = context.read<ThemeProvider>().palette;
+    final currentPlayer = context.read<PlayerProvider>();
+    if (currentPlayer.queue.isNotEmpty) {
+      final start = (currentPlayer.currentIndex).clamp(0, currentPlayer.queue.length - 1);
+      warmTopOnlineSongs(currentPlayer.queue.skip(start));
+    }
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -973,7 +978,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       itemBuilder: (_, idx) {
                         final item = player.queue[idx];
                         final isCurrent = idx == player.currentIndex;
-                        return ListTile(
+                        return Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) => warmSongOnTouch(item),
+                          child: ListTile(
                           leading: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: item.thumbnailUrl.isNotEmpty
@@ -1047,6 +1055,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             player.skipToIndex(idx);
                             Navigator.pop(ctx);
                           },
+                          ),
                         );
                       },
                     ),

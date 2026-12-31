@@ -219,6 +219,7 @@ class _DetectMusicScreenState extends State<DetectMusicScreen>
             ? 'Tidak ada lagu yang cocok dengan potongan lirik tersebut.'
             : 'Ditemukan ${songs.length} lagu yang cocok!';
       });
+      warmTopOnlineSongs(songs);
     } catch (e) {
       if (!mounted) return;
       setState(() {

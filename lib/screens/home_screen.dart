@@ -194,9 +194,11 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadDiscover(_selectedGenre);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<LibraryProvider>().scanLocalDeviceAudio(
-            requestPermission: false,
-          );
+      final lib = context.read<LibraryProvider>();
+      warmTopOnlineSongs(lib.recentlyPlayed);
+      lib.scanLocalDeviceAudio(
+        requestPermission: false,
+      );
     });
   }
 
@@ -1337,11 +1339,17 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   if (_discoverSongs.isNotEmpty)
-                    TextButton.icon(
-                      style: TextButton.styleFrom(foregroundColor: p.accent),
-                      onPressed: () => player.playSongs(_discoverSongs),
-                      icon: const Icon(Icons.play_circle_fill_rounded, size: 20),
-                      label: const Text('Putar Semua'),
+                    Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: (_) =>
+                          warmSongOnTouch(_discoverSongs.first),
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(foregroundColor: p.accent),
+                        onPressed: () => player.playSongs(_discoverSongs),
+                        icon:
+                            const Icon(Icons.play_circle_fill_rounded, size: 20),
+                        label: const Text('Putar Semua'),
+                      ),
                     ),
                 ],
               ),
@@ -2290,17 +2298,21 @@ class _HomeScreenState extends State<HomeScreen> {
           Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: p.accent,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                child: Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerDown: (_) => warmSongOnTouch(displayed.first),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.accent,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
+                    onPressed: () => player.playSongs(displayed),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: const Text('Putar Semua'),
                   ),
-                  onPressed: () => player.playSongs(displayed),
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('Putar Semua'),
                 ),
               ),
               const SizedBox(width: 10),

@@ -14,6 +14,9 @@ import '../src/rust/api/youtube.dart' as rust_yt;
 
 final Map<String, DateTime> _listWarmedAt = {};
 final Map<String, DateTime> _touchWarmedAt = {};
+final Map<String, DateTime> _viewportWarmedAt = {};
+final List<String> _viewportBatch = [];
+Timer? _viewportFlushTimer;
 
 bool _isOnlineWarmCandidate(Song song) =>
     !song.id.startsWith('local_') &&
@@ -25,25 +28,96 @@ void warmSongOnTouch(Song song) {
   final now = DateTime.now();
   final prev = _touchWarmedAt[song.id];
   if (prev != null && now.difference(prev).inSeconds < 12) return;
-  if (_touchWarmedAt.length > 200) _touchWarmedAt.clear();
+  if (_touchWarmedAt.length > 250) _touchWarmedAt.clear();
   _touchWarmedAt[song.id] = now;
   unawaited(rust_yt.warmAudioStream(videoId: song.id).catchError((_) {}));
 }
 
+void warmSongInViewport(Song song) {
+  if (!_isOnlineWarmCandidate(song)) return;
+  final now = DateTime.now();
+  final prev = _viewportWarmedAt[song.id];
+  if (prev != null && now.difference(prev).inMinutes < 8) return;
+  if (_viewportWarmedAt.length > 400) _viewportWarmedAt.clear();
+  _viewportWarmedAt[song.id] = now;
+  if (!_viewportBatch.contains(song.id)) {
+    _viewportBatch.add(song.id);
+  }
+  _viewportFlushTimer?.cancel();
+  _viewportFlushTimer = Timer(const Duration(milliseconds: 35), () {
+    if (_viewportBatch.isEmpty) return;
+    final batch = _viewportBatch.take(12).toList();
+    _viewportBatch.removeRange(0, batch.length);
+    unawaited(rust_yt.warmAudioStreams(videoIds: batch).catchError((_) {}));
+  });
+}
+
 void warmTopOnlineSongs(Iterable<Song> songs) {
   final now = DateTime.now();
-  if (_listWarmedAt.length > 200) _listWarmedAt.clear();
+  if (_listWarmedAt.length > 300) _listWarmedAt.clear();
   final ids = <String>[];
   for (final s in songs) {
     if (!_isOnlineWarmCandidate(s)) continue;
     final prev = _listWarmedAt[s.id];
-    if (prev != null && now.difference(prev).inMinutes < 10) continue;
+    if (prev != null && now.difference(prev).inMinutes < 8) continue;
     _listWarmedAt[s.id] = now;
+    _viewportWarmedAt[s.id] = now;
     ids.add(s.id);
-    if (ids.length >= 4) break;
+    if (ids.length >= 12) break;
   }
   if (ids.isEmpty) return;
   unawaited(rust_yt.warmAudioStreams(videoIds: ids).catchError((_) {}));
+}
+
+class _ViewportWarmWrapper extends StatefulWidget {
+  final Song song;
+  final bool enabled;
+  final Widget child;
+  const _ViewportWarmWrapper({
+    required this.song,
+    required this.enabled,
+    required this.child,
+  });
+
+  @override
+  State<_ViewportWarmWrapper> createState() => _ViewportWarmWrapperState();
+}
+
+class _ViewportWarmWrapperState extends State<_ViewportWarmWrapper> {
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ViewportWarmWrapper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id ||
+        oldWidget.enabled != widget.enabled) {
+      _schedule();
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    if (!widget.enabled || !_isOnlineWarmCandidate(widget.song)) return;
+    _timer = Timer(const Duration(milliseconds: 70), () {
+      if (!mounted) return;
+      warmSongInViewport(widget.song);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class SongTile extends StatelessWidget {
@@ -82,14 +156,17 @@ class SongTile extends StatelessWidget {
         song.id.startsWith('local_') || song.id.startsWith('quran_');
     final isDownloaded = !isLocalDevice && isDl;
 
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) {
-        if (!isLocalDevice && !isDownloaded) {
-          warmSongOnTouch(song);
-        }
-      },
-      child: Container(
+    return _ViewportWarmWrapper(
+      song: song,
+      enabled: !isLocalDevice && !isDownloaded,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) {
+          if (!isLocalDevice && !isDownloaded) {
+            warmSongOnTouch(song);
+          }
+        },
+        child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
         decoration: BoxDecoration(
           color: isCurrent
@@ -208,6 +285,7 @@ class SongTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
       ),
     );

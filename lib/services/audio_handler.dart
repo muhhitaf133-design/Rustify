@@ -25,6 +25,8 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _shuffleEnabled = false;
   RepeatMode _repeatMode = RepeatMode.off;
   bool _isLoadingTrack = false;
+  bool _hasRealSourceLoaded = false;
+  bool _isWarmingEngine = false;
   String? _lastError;
   int _loadRequestId = 0;
 
@@ -146,10 +148,11 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
       ),
       audioLoadConfiguration: const AudioLoadConfiguration(
         androidLoadControl: AndroidLoadControl(
-          minBufferDuration: Duration(seconds: 30),
+          minBufferDuration: Duration(seconds: 25),
           maxBufferDuration: Duration(seconds: 120),
-          bufferForPlaybackDuration: Duration(milliseconds: 120),
-          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 500),
+          bufferForPlaybackDuration: Duration(milliseconds: 50),
+          bufferForPlaybackAfterRebufferDuration: Duration(milliseconds: 300),
+          prioritizeTimeOverSizeThresholds: true,
         ),
       ),
     );
@@ -158,6 +161,35 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     _listenToPlayerEvents();
     _startWrappedTracker();
     _startBufferingWatchdog();
+    unawaited(_warmStartupAssets());
+  }
+
+  Future<void> _warmStartupAssets() async {
+    if (_songQueue.isNotEmpty && _currentIndex >= 0) {
+      final toWarm = <String>[];
+      for (var offset = 0; offset < 4; offset++) {
+        final idx = _currentIndex + offset;
+        if (idx >= 0 && idx < _songQueue.length) {
+          final s = _songQueue[idx];
+          if (!_isLocalSong(s)) toWarm.add(_altIds[s.id] ?? s.id);
+        }
+      }
+      if (toWarm.isNotEmpty) {
+        unawaited(
+            rust_yt.warmAudioStreams(videoIds: toWarm).catchError((_) {}));
+      }
+    }
+    if (_hasRealSourceLoaded || _loadRequestId > 0) return;
+    _isWarmingEngine = true;
+    try {
+      await _player.setAudioSource(
+        SilenceAudioSource(duration: const Duration(milliseconds: 10)),
+        preload: true,
+      );
+    } catch (_) {
+    } finally {
+      _isWarmingEngine = false;
+    }
   }
 
   void _startBufferingWatchdog() {
@@ -367,22 +399,59 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _prepareNext() async {
+    final firstIdx = _nextIndex();
+    if (firstIdx != null && _repeatMode != RepeatMode.one) {
+      final song = _songQueue[firstIdx];
+      if (!_isLocalSong(song)) {
+        final fresh = DateTime.now().difference(_preloadAt).inMinutes < 8;
+        if (_preloadId != song.id || !fresh) {
+          _preloadId = song.id;
+          _preloadAt = DateTime.now();
+          final future = rust_yt
+              .getAudioStream(videoId: _altIds[song.id] ?? song.id)
+              .timeout(const Duration(seconds: 45));
+          _preload = future;
+          future.then((_) {}, onError: (_) {
+            if (_preloadId == song.id) _preload = null;
+          });
+        }
+      }
+    }
+
+    final upcoming = <String>[];
+    for (var offset = 2; offset <= 4; offset++) {
+      final idx = _currentIndex + offset;
+      if (idx >= 0 && idx < _songQueue.length) {
+        final s = _songQueue[idx];
+        if (!_isLocalSong(s)) upcoming.add(_altIds[s.id] ?? s.id);
+      }
+    }
+    if (_currentIndex > 0 && _currentIndex - 1 < _songQueue.length) {
+      final prev = _songQueue[_currentIndex - 1];
+      if (!_isLocalSong(prev)) upcoming.add(_altIds[prev.id] ?? prev.id);
+    }
+    if (upcoming.isNotEmpty) {
+      unawaited(rust_yt.warmAudioStreams(videoIds: upcoming).catchError((_) {}));
+    }
+
     await _extendIfNeeded();
-    final i = _nextIndex();
-    if (i == null || _repeatMode == RepeatMode.one) return;
-    final song = _songQueue[i];
-    if (_isLocalSong(song)) return;
-    final fresh = DateTime.now().difference(_preloadAt).inMinutes < 8;
-    if (_preloadId == song.id && fresh) return;
-    _preloadId = song.id;
-    _preloadAt = DateTime.now();
-    final future = rust_yt
-        .getAudioStream(videoId: _altIds[song.id] ?? song.id)
-        .timeout(const Duration(seconds: 45));
-    _preload = future;
-    future.then((_) {}, onError: (_) {
-      if (_preloadId == song.id) _preload = null;
-    });
+    final refreshedIdx = _nextIndex();
+    if (refreshedIdx != null &&
+        refreshedIdx != firstIdx &&
+        _repeatMode != RepeatMode.one) {
+      final song = _songQueue[refreshedIdx];
+      if (!_isLocalSong(song)) {
+        _preloadId = song.id;
+        _preloadAt = DateTime.now();
+        final future = rust_yt
+            .getAudioStream(videoId: _altIds[song.id] ?? song.id)
+            .timeout(const Duration(seconds: 45));
+        _preload = future;
+        future.then((_) {}, onError: (_) {
+          if (_preloadId == song.id) _preload = null;
+        });
+      }
+    }
   }
 
   /// Saat antrean hampir habis, tambahkan lagu serupa.
@@ -462,6 +531,7 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _listenToPlayerEvents() {
     _player.positionStream.listen((pos) {
+      if (!_hasRealSourceLoaded || _isWarmingEngine) return;
       if (pos > Duration.zero && !_isLoadingTrack && !_isRecovering) {
         _lastKnownPosition = pos;
       }
@@ -470,9 +540,11 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
 
     _player.playbackEventStream.listen(
       (_) {
+        if (!_hasRealSourceLoaded) return;
         _broadcastState();
       },
       onError: (Object e, StackTrace _) {
+        if (!_hasRealSourceLoaded || _isWarmingEngine) return;
         final song = currentSong;
         if (song == null) return;
 
@@ -492,6 +564,7 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     );
 
     _player.playerStateStream.listen((state) {
+      if (!_hasRealSourceLoaded) return;
       _broadcastState();
       if (state.processingState == ProcessingState.completed) {
         final song = currentSong;
@@ -514,6 +587,7 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     });
 
     _player.durationStream.listen((duration) {
+      if (!_hasRealSourceLoaded) return;
       final song = currentSong;
       if (song != null && duration != null) {
         mediaItem.add(song.toMediaItem().copyWith(duration: duration));
@@ -522,6 +596,19 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void _broadcastState() {
+    if (_isWarmingEngine || !_hasRealSourceLoaded) {
+      playbackState.add(
+        playbackState.value.copyWith(
+          processingState: _isLoadingTrack
+              ? AudioProcessingState.loading
+              : AudioProcessingState.idle,
+          playing: false,
+          queueIndex: _currentIndex >= 0 ? _currentIndex : null,
+        ),
+      );
+      return;
+    }
+
     final playing = _player.playing;
     final processingState = _isLoadingTrack
         ? AudioProcessingState.loading
@@ -648,11 +735,14 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   }) async {
     if (pendingPause != null) await pendingPause;
     if (requestId != _loadRequestId) return;
+    _isWarmingEngine = false;
+    _hasRealSourceLoaded = true;
+    final wasPlaying = _player.playing;
     final loadFut = _player.setAudioSource(
       source,
       initialPosition: resumePosition,
     );
-    if (pausedAt == _pauseSeq) {
+    if (!wasPlaying && pausedAt == _pauseSeq) {
       unawaited(_player.play().catchError((_) {}));
     }
     await loadFut;
@@ -667,25 +757,41 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     required int pausedAt,
     Duration? resumePosition,
     required bool forceRefresh,
-    Future<void>? pendingPause,
+    rust_yt.AudioStreamInfo? preResolvedCached,
   }) async {
     if (forceRefresh) {
       try {
         await rust_yt.invalidateStreamCache(videoId: song.id);
       } catch (_) {}
     }
-    rust_yt.AudioStreamInfo? ready;
-    if (!forceRefresh &&
-        _preloadId == song.id &&
-        _preload != null &&
-        DateTime.now().difference(_preloadAt).inMinutes < 8) {
-      try {
-        ready = await _preload;
-      } catch (_) {}
+
+    final targetId = _altIds[song.id] ?? song.id;
+    rust_yt.AudioStreamInfo? ready = preResolvedCached;
+    ready ??= forceRefresh
+        ? null
+        : await rust_yt
+            .getCachedAudioStream(videoId: targetId)
+            .catchError((_) => null);
+    if (requestId != _loadRequestId) return false;
+
+    Future<void>? pendingPause;
+    if (ready == null) {
+      if (_player.playing) {
+        pendingPause = _player.pause();
+      }
+      if (!forceRefresh &&
+          _preloadId == song.id &&
+          _preload != null &&
+          DateTime.now().difference(_preloadAt).inMinutes < 8) {
+        try {
+          ready = await _preload;
+        } catch (_) {}
+      }
     }
+
     final streamInfo = ready ??
         await rust_yt
-            .getAudioStream(videoId: _altIds[song.id] ?? song.id)
+            .getAudioStream(videoId: targetId)
             .timeout(const Duration(seconds: 45));
     if (requestId != _loadRequestId) return false;
     final isLocalProxy = streamInfo.url.startsWith('http://127.0.0.1');
@@ -731,14 +837,13 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     _queueStateController.add(null);
 
     try {
-      // Pause instead of stop() so ExoPlayer + Equalizer stay initialized across songs.
-      final pendingPause = _player.playing ? _player.pause() : null;
       unawaited(_loadGain(song));
 
       final downloadedPath = storage.getLocalPath(song.id);
       final localCandidate = downloadedPath ?? song.localPath;
 
       if (isQuran(song)) {
+        final pendingPause = _player.playing ? _player.pause() : null;
         final file = await fetchAyah(song.localPath!);
         if (requestId != _loadRequestId) return;
         await _setSourceAndPlay(
@@ -765,7 +870,6 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
             resumePosition: resumePosition,
             pausedAt: pausedAt,
             requestId: requestId,
-            pendingPause: pendingPause,
           );
           _announceSource(null);
         } else if (File(localCandidate).existsSync()) {
@@ -774,7 +878,6 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
             resumePosition: resumePosition,
             pausedAt: pausedAt,
             requestId: requestId,
-            pendingPause: pendingPause,
           );
           _announceSource(Uri.file(localCandidate));
         } else {
@@ -784,7 +887,6 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
             pausedAt: pausedAt,
             resumePosition: resumePosition,
             forceRefresh: forceRefresh,
-            pendingPause: pendingPause,
           );
           if (!stillCurrent) return;
         }
@@ -795,7 +897,6 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
           pausedAt: pausedAt,
           resumePosition: resumePosition,
           forceRefresh: forceRefresh,
-          pendingPause: pendingPause,
         );
         if (!stillCurrent) return;
       }
@@ -838,7 +939,9 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
       return;
     }
 
-    await _extendIfNeeded();
+    if (_currentIndex >= _songQueue.length - 1) {
+      await _extendIfNeeded();
+    }
     final next = _nextIndex();
     if (next == null) return;
     _currentIndex = next;
@@ -849,7 +952,7 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() {
     // Antrean hasil pemulihan belum dimuat ke pemutar.
-    if (_player.processingState == ProcessingState.idle &&
+    if ((!_hasRealSourceLoaded || _player.processingState == ProcessingState.idle) &&
         !_isLoadingTrack &&
         currentSong != null) {
       return _loadAndPlayCurrent(
@@ -870,7 +973,7 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> seek(Duration position) {
     _lastKnownPosition = position;
     _bufferingSince = null;
-    if (_player.processingState == ProcessingState.idle) {
+    if (!_hasRealSourceLoaded || _player.processingState == ProcessingState.idle) {
       _restoredPosition = position;
     }
     onUserSeek?.call(position);
@@ -882,7 +985,9 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     _failStreak = 0;
     _skipStreak = 0;
     if (_songQueue.isEmpty) return;
-    await _extendIfNeeded();
+    if (_currentIndex >= _songQueue.length - 1) {
+      await _extendIfNeeded();
+    }
     final next = _nextIndex();
     if (next == null) return;
     _currentIndex = next;
