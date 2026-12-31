@@ -1,0 +1,660 @@
+package __PACKAGE_NAME__
+
+import android.app.Activity
+import android.app.UiModeManager
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.speech.RecognizerIntent
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+
+class MainActivity : AudioServiceActivity() {
+
+    private val methodChannelName = "com.fatzreal.rustify/native"
+    private val micEventChannelName = "com.fatzreal.rustify/mic_level"
+    private val networkEventChannelName = "com.fatzreal.rustify/network_change"
+    private val speechRequestCode = 7421
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val isRecording = AtomicBoolean(false)
+    private var micEventSink: EventChannel.EventSink? = null
+    private var networkEventSink: EventChannel.EventSink? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastTransportType: String? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, micEventChannelName)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    micEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    micEventSink = null
+                }
+            })
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, networkEventChannelName)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    networkEventSink = events
+                    registerNetworkMonitor()
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    networkEventSink = null
+                    unregisterNetworkMonitor()
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "decodeToPcm" -> {
+                        val input = call.argument<String>("input")!!
+                        val output = call.argument<String>("output")!!
+                        Thread {
+                            try {
+                                val info = decodeToPcm(input, output)
+                                runOnUiThread { result.success(info) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("DECODE", e.message, null) }
+                            }
+                        }.start()
+                    }
+                    "saveToMusic" -> {
+                        val path = call.argument<String>("path")!!
+                        val name = call.argument<String>("name")!!
+                        val folder = call.argument<String>("folder")!!
+                        Thread {
+                            try {
+                                val where = saveToMusic(path, name, folder)
+                                runOnUiThread { result.success(where) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("SAVE", e.message, null) }
+                            }
+                        }.start()
+                    }
+                    "tap" -> {
+                        tapAt(call.argument<Double>("x")!!, call.argument<Double>("y")!!)
+                        result.success(null)
+                    }
+                    "keepScreenOn" -> {
+                        val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                        result.success(null)
+                    }
+                    "isAndroidTv" -> {
+                        result.success(detectAndroidTv())
+                    }
+                    "recordAudioPcm" -> {
+                        val durationMs = call.argument<Int>("durationMs") ?: 6000
+                        startAudioRecordPcm(durationMs, result)
+                    }
+                    "cancelAudioRecording" -> {
+                        isRecording.set(false)
+                        result.success(true)
+                    }
+                    "startSpeechRecognition" -> {
+                        startSpeechRecognizer(result)
+                    }
+                    "scanLocalAudioFiles" -> {
+                        scanLocalAudio(result)
+                    }
+                    "exportBackupToDownloads" -> {
+                        val filename = call.argument<String>("filename") ?: "Rustify_Backup_Data.json"
+                        val content = call.argument<String>("content") ?: "{}"
+                        exportBackup(filename, content, result)
+                    }
+                    "importBackupFromDownloads" -> {
+                        val filename = call.argument<String>("filename") ?: "Rustify_Backup_Data.json"
+                        importBackup(filename, result)
+                    }
+                    "updateDownloadNotification" -> {
+                        val title = call.argument<String>("title") ?: "Mengunduh lagu..."
+                        val progress = call.argument<Int>("progress") ?: 0
+                        val count = call.argument<Int>("count") ?: 1
+                        DownloadForegroundService.startOrUpdate(applicationContext, title, progress, count)
+                        result.success(true)
+                    }
+                    "stopDownloadNotification" -> {
+                        DownloadForegroundService.stop(applicationContext)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun detectAndroidTv(): Boolean {
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val noTouch = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        return isTvMode || hasLeanback || noTouch
+    }
+
+    private fun registerNetworkMonitor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                emitTransportIfChanged(cm, network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                emitTransportIfChanged(cm, network, caps)
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun emitTransportIfChanged(
+        cm: ConnectivityManager,
+        network: Network,
+        providedCaps: NetworkCapabilities? = null
+    ) {
+        val caps = providedCaps ?: try {
+            cm.getNetworkCapabilities(network)
+        } catch (_: Exception) {
+            null
+        } ?: return
+
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            else -> "other"
+        }
+
+        val prev = lastTransportType
+        lastTransportType = transport
+        if (prev != null && prev != transport) {
+            mainHandler.post {
+                networkEventSink?.success(transport)
+            }
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startAudioRecordPcm(durationMs: Int, result: MethodChannel.Result) {
+        if (!isRecording.compareAndSet(false, true)) {
+            result.error("BUSY", "Perekaman mikrofon sedang berjalan", null)
+            return
+        }
+
+        Thread {
+            val sampleRate = 16000
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            if (minBuf <= 0) {
+                isRecording.set(false)
+                mainHandler.post {
+                    result.error("AUDIO_INIT", "Perangkat tidak mendukung perekaman 16kHz PCM", null)
+                }
+                return@Thread
+            }
+
+            val bufferSize = maxOf(minBuf * 2, 4096)
+            var recorder: AudioRecord? = null
+            try {
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    sampleRate,
+                    channelConfig,
+                    audioFormat,
+                    bufferSize
+                )
+                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                    isRecording.set(false)
+                    recorder.release()
+                    mainHandler.post {
+                        result.error("AUDIO_STATE", "Gagal menginisialisasi mikrofon", null)
+                    }
+                    return@Thread
+                }
+
+                val out = ByteArrayOutputStream()
+                val chunk = ByteArray(2048)
+                val clampedMs = durationMs.coerceIn(2500, 10000).toLong()
+                val targetBytes = (sampleRate.toLong() * 2L * clampedMs) / 1000L
+
+                recorder.startRecording()
+                var totalRead = 0L
+                while (isRecording.get() && totalRead < targetBytes) {
+                    val read = recorder.read(chunk, 0, chunk.size)
+                    if (read > 0) {
+                        out.write(chunk, 0, read)
+                        totalRead += read.toLong()
+
+                        var sumSq = 0.0
+                        var samples = 0
+                        var idx = 0
+                        while (idx + 1 < read) {
+                            val lo = chunk[idx].toInt() and 0xFF
+                            val hi = chunk[idx + 1].toInt()
+                            val sample = (hi shl 8) or lo
+                            sumSq += (sample.toDouble() * sample.toDouble())
+                            samples++
+                            idx += 2
+                        }
+                        val rms = if (samples > 0) sqrt(sumSq / samples) / 14000.0 else 0.0
+                        val level = rms.coerceIn(0.0, 1.0)
+                        mainHandler.post {
+                            micEventSink?.success(level)
+                        }
+                    } else if (read < 0) {
+                        break
+                    }
+                }
+
+                try {
+                    recorder.stop()
+                } catch (_: Exception) {
+                }
+                recorder.release()
+                recorder = null
+
+                val wasCancelled = !isRecording.get() && totalRead < (targetBytes / 2L)
+                isRecording.set(false)
+                mainHandler.post {
+                    micEventSink?.success(0.0)
+                    if (wasCancelled) {
+                        result.error("CANCELLED", "Deteksi dibatalkan", null)
+                    } else {
+                        result.success(out.toByteArray())
+                    }
+                }
+            } catch (e: SecurityException) {
+                isRecording.set(false)
+                recorder?.release()
+                mainHandler.post {
+                    result.error("PERMISSION", "Izin mikrofon belum diberikan", null)
+                }
+            } catch (e: Exception) {
+                isRecording.set(false)
+                recorder?.release()
+                mainHandler.post {
+                    result.error("RECORD_ERROR", e.message ?: "Gagal merekam audio", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun startSpeechRecognizer(result: MethodChannel.Result) {
+        if (pendingSpeechResult != null) {
+            result.error("BUSY", "Pengenalan suara sedang aktif", null)
+            return
+        }
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(
+                    RecognizerIntent.EXTRA_PROMPT,
+                    "Nyanyikan atau ucapkan potongan lirik / judul lagu..."
+                )
+            }
+            pendingSpeechResult = result
+            startActivityForResult(intent, speechRequestCode)
+        } catch (e: Exception) {
+            pendingSpeechResult = null
+            result.error("NO_SPEECH", "Layanan pengenalan suara tidak tersedia di perangkat ini", null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == speechRequestCode) {
+            val callback = pendingSpeechResult
+            pendingSpeechResult = null
+            if (callback != null) {
+                if (resultCode == Activity.RESULT_OK && data != null) {
+                    val matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    val best = matches?.firstOrNull() ?: ""
+                    callback.success(best)
+                } else {
+                    callback.success("")
+                }
+            }
+        }
+    }
+
+    private fun scanLocalAudio(result: MethodChannel.Result) {
+        Thread {
+            try {
+                val items = ArrayList<HashMap<String, Any?>>()
+                val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                val projection = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.DATA,
+                    MediaStore.Audio.Media.SIZE
+                )
+                val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 10000"
+                val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+
+                contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val title = cursor.getString(titleCol) ?: "Audio Lokal"
+                        val rawArtist = cursor.getString(artistCol)
+                        val artist = if (rawArtist.isNullOrBlank() || rawArtist == "<unknown>") "Artis Lokal" else rawArtist
+                        val album = cursor.getString(albumCol) ?: "Musik Perangkat"
+                        val durationSecs = (cursor.getLong(durCol) / 1000L).toInt().coerceAtLeast(0)
+                        val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                        val sizeBytes = cursor.getLong(sizeCol)
+                        val contentUri = ContentUris.withAppendedId(collection, id).toString()
+
+                        val map = HashMap<String, Any?>()
+                        map["id"] = "local_$id"
+                        map["title"] = title
+                        map["artist"] = artist
+                        map["album"] = album
+                        map["durationSecs"] = durationSecs
+                        map["path"] = filePath
+                        map["contentUri"] = contentUri
+                        map["sizeBytes"] = sizeBytes
+                        items.add(map)
+                    }
+                }
+
+                mainHandler.post { result.success(items) }
+            } catch (e: SecurityException) {
+                mainHandler.post {
+                    result.error("PERMISSION", "Izin akses audio lokal belum diberikan", null)
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("SCAN_ERROR", e.message ?: "Gagal memindai audio lokal", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun exportBackup(filename: String, content: String, result: MethodChannel.Result) {
+        Thread {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = contentResolver
+                    val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                    try {
+                        resolver.delete(
+                            collection,
+                            "${MediaStore.Downloads.DISPLAY_NAME} = ?",
+                            arrayOf(filename)
+                        )
+                    } catch (_: Exception) {
+                    }
+
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Rustify")
+                    }
+                    val uri = resolver.insert(collection, values)
+                        ?: throw IllegalStateException("Gagal membuat file di folder Download/Rustify")
+                    resolver.openOutputStream(uri)?.use { os ->
+                        os.write(content.toByteArray(Charsets.UTF_8))
+                        os.flush()
+                    } ?: throw IllegalStateException("Gagal membuka stream penulisan backup")
+
+                    mainHandler.post { result.success("Download/Rustify/$filename") }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dlDir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "Rustify"
+                    )
+                    if (!dlDir.exists()) dlDir.mkdirs()
+                    val outFile = File(dlDir, filename)
+                    outFile.writeText(content, Charsets.UTF_8)
+                    mainHandler.post { result.success(outFile.absolutePath) }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("EXPORT_ERROR", e.message ?: "Gagal mengekspor cadangan", null)
+                }
+            }
+        }.start()
+    }
+
+    private fun importBackup(filename: String, result: MethodChannel.Result) {
+        Thread {
+            try {
+                var loaded: String? = null
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = contentResolver
+                    val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                    val projection = arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME)
+                    val selection = "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+                    val args = arrayOf("Rustify_Backup%.json")
+                    val sortOrder = "${MediaStore.Downloads.DATE_MODIFIED} DESC"
+
+                    resolver.query(collection, projection, selection, args, sortOrder)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID))
+                            val uri = ContentUris.withAppendedId(collection, id)
+                            loaded = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        }
+                    }
+                }
+
+                if (loaded == null) {
+                    @Suppress("DEPRECATION")
+                    val dlRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    val candidates = listOf(
+                        File(File(dlRoot, "Rustify"), filename),
+                        File(dlRoot, filename)
+                    )
+                    for (f in candidates) {
+                        if (f.exists() && f.canRead()) {
+                            loaded = f.readText(Charsets.UTF_8)
+                            break
+                        }
+                    }
+                }
+
+                mainHandler.post {
+                    if (loaded != null) {
+                        result.success(loaded)
+                    } else {
+                        result.error("NOT_FOUND", "File cadangan belum ditemukan di Download/Rustify", null)
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    result.error("IMPORT_ERROR", e.message ?: "Gagal membaca file cadangan", null)
+                }
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        isRecording.set(false)
+        unregisterNetworkMonitor()
+        super.onDestroy()
+    }
+
+    private fun tapAt(fx: Double, fy: Double) {
+        val view = window.decorView
+        val x = (fx * view.width).toFloat().coerceIn(1f, view.width - 2f)
+        val y = (fy * view.height).toFloat().coerceIn(1f, view.height - 2f)
+        val start = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int) {
+            val event = android.view.MotionEvent.obtain(
+                start, android.os.SystemClock.uptimeMillis(), action, x, y, 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(android.view.MotionEvent.ACTION_DOWN)
+        view.postDelayed({ send(android.view.MotionEvent.ACTION_UP) }, 60)
+    }
+
+    private fun decodeToPcm(input: String, output: String): Map<String, Int> {
+        val extractor = android.media.MediaExtractor()
+        var codec: android.media.MediaCodec? = null
+        try {
+            extractor.setDataSource(input)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)
+                    ?.startsWith("audio/") == true
+            } ?: throw IllegalStateException("Tidak ada trek audio")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            var rate = format.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+            var channels = format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+            val decoder = android.media.MediaCodec.createDecoderByType(
+                format.getString(android.media.MediaFormat.KEY_MIME)!!)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            val info = android.media.MediaCodec.BufferInfo()
+            var inputDone = false
+            var idle = 0
+            java.io.FileOutputStream(output).buffered(65536).use { out ->
+                while (true) {
+                    if (!inputDone) {
+                        val i = decoder.dequeueInputBuffer(10000)
+                        if (i >= 0) {
+                            val size = extractor.readSampleData(decoder.getInputBuffer(i)!!, 0)
+                            if (size < 0) {
+                                decoder.queueInputBuffer(i, 0, 0, 0,
+                                    android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(i, 0, size, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                    val o = decoder.dequeueOutputBuffer(info, 10000)
+                    if (o == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        rate = decoder.outputFormat.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+                        channels = decoder.outputFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                    } else if (o >= 0) {
+                        idle = 0
+                        val buffer = decoder.getOutputBuffer(o)!!
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        val bytes = ByteArray(info.size)
+                        buffer.get(bytes)
+                        if (channels > 2) {
+                            // Ambil dua kanal depan saja.
+                            var p = 0
+                            while (p + channels * 2 <= bytes.size) {
+                                out.write(bytes, p, 4)
+                                p += channels * 2
+                            }
+                        } else {
+                            out.write(bytes)
+                        }
+                        decoder.releaseOutputBuffer(o, false)
+                        if (info.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    } else if (inputDone && ++idle > 500) {
+                        throw IllegalStateException("Dekoder macet")
+                    }
+                }
+            }
+            return mapOf("rate" to rate, "channels" to minOf(channels, 2))
+        } finally {
+            try { codec?.stop() } catch (_: Exception) {}
+            codec?.release()
+            extractor.release()
+        }
+    }
+
+    private fun saveToMusic(path: String, name: String, folder: String): String {
+        val source = java.io.File(path)
+        val relative = if (folder.isEmpty()) "Music/Rustify" else "Music/Rustify/$folder"
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, relative)
+                put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Tidak bisa membuat file")
+            try {
+                contentResolver.openOutputStream(uri)!!.use { out ->
+                    source.inputStream().use { it.copyTo(out) }
+                }
+            } catch (e: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw e
+            }
+            values.clear()
+            values.put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0)
+            contentResolver.update(uri, values, null, null)
+        } else {
+            val dir = java.io.File(
+                android.os.Environment.getExternalStorageDirectory(), relative)
+            dir.mkdirs()
+            val target = java.io.File(dir, name)
+            source.copyTo(target, overwrite = true)
+            android.media.MediaScannerConnection.scanFile(
+                this, arrayOf(target.absolutePath), arrayOf("audio/mpeg"), null)
+        }
+        return "$relative/$name"
+    }
+}

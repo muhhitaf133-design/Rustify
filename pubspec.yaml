@@ -1,0 +1,57 @@
+name: ytm_rust_player
+description: Rustify v5 - Liquid Glass & iOS Android Music Player with Rust Core, Background Download Service, Logo Splash Animation, Detect Music, Offline Local + Download Engine, Synced Lyrics, Font Astral, Anti-Loss Storage, and Rustify Wrapped.
+publish_to: 'none'
+version: 3.20.0+32
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # Audio engine, Android Equalizer/LoudnessEnhancer & Background ForegroundService
+  webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.0.0
+  video_player: ^2.9.2
+  just_audio: ^0.9.46
+  audio_service: ^0.18.17
+  audio_session: ^0.1.25
+
+  # Rust FFI bridge (must match rust/Cargo.toml & CI codegen version)
+  flutter_rust_bridge: 2.9.0
+
+  # State management & local offline storage
+  provider: ^6.1.2
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  path_provider: ^2.1.5
+
+  # UI & Android runtime permissions
+  cached_network_image: ^3.4.1
+  qr: ^3.0.2
+  permission_handler: ^11.4.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/logo_rustify.png
+  fonts:
+    - family: Astral
+      fonts:
+        - asset: assets/fonts/Astral-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Astral-Bold.otf
+          weight: 700
+    - family: iOSClean
+      fonts:
+        - asset: assets/fonts/Clean-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Clean-Bold.ttf
+          weight: 700
