@@ -2,6 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+/// URL jadwal TV Indonesia publik (otomatis, tanpa perlu konfigurasi manual).
+const String defaultEpgUrl =
+    'https://epgshare01.online/epgshare01/epg_ripper_ID1.xml.gz';
+
 class Show {
   final String title;
   final DateTime start, stop;
@@ -68,6 +72,8 @@ class XmltvReader {
       if (m[1] == 'channel') {
         final id = _attr(attrs, 'id');
         if (id == null) continue;
+        final idKey = epgKey(id);
+        if (wanted.contains(idKey)) _idToKey[id] = idKey;
         for (final n
             in RegExp(r'<display-name[^>]*>(.*?)</display-name>', dotAll: true)
                 .allMatches(body)) {
@@ -77,7 +83,8 @@ class XmltvReader {
         continue;
       }
       final id = _attr(attrs, 'channel') ?? '';
-      final key = _idToKey[id] ?? (wanted.contains(epgKey(id)) ? epgKey(id) : null);
+      final key =
+          _idToKey[id] ?? (wanted.contains(epgKey(id)) ? epgKey(id) : null);
       if (key == null) continue;
       final start = parseXmltvTime(_attr(attrs, 'start') ?? '');
       final stop = parseXmltvTime(_attr(attrs, 'stop') ?? '');
@@ -91,44 +98,60 @@ class XmltvReader {
       (shows[key] ??= []).add(Show(_unescape(title[1]!), start, stop));
     }
     _buffer = _buffer.substring(end);
-    // Jangan biarkan sisa yang tak cocok menumpuk.
     if (_buffer.length > 200000) {
       _buffer = _buffer.substring(_buffer.length - 100000);
     }
   }
 }
 
-Future<Map<String, List<Show>>> loadGuide(String url, Set<String> wanted) =>
-    Isolate.run(() async {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15);
-      try {
-        final res = await (await client.getUrl(Uri.parse(url))).close();
-        if (res.statusCode != 200) {
-          throw HttpException('Server menjawab ${res.statusCode}');
-        }
-        Stream<List<int>> bytes = res;
-        // .gz tanpa header Content-Encoding harus dibuka sendiri.
-        if (Uri.parse(url).path.endsWith('.gz') &&
-            res.headers.value('content-encoding') != 'gzip') {
-          bytes = bytes.transform(gzip.decoder);
-        }
-        final reader = XmltvReader(wanted, DateTime.now());
-        await for (final chunk in bytes
-            .transform(const Utf8Decoder(allowMalformed: true))
-            .timeout(const Duration(seconds: 30))) {
-          reader.add(chunk);
-        }
-        for (final list in reader.shows.values) {
-          list.sort((a, b) => a.start.compareTo(b.start));
-        }
-        return reader.shows;
-      } finally {
-        client.close(force: true);
-      }
-    });
+Map<String, List<Show>>? _cachedGuide;
+DateTime? _cachedAt;
 
-/// "Sekarang: X (sampai 20.00) · lalu Y", atau null jika tidak ada data.
+Future<Map<String, List<Show>>> loadGuide(String url, Set<String> wanted) async {
+  if (_cachedGuide != null &&
+      _cachedAt != null &&
+      DateTime.now().difference(_cachedAt!).inMinutes < 25) {
+    return _cachedGuide!;
+  }
+  final result = await Isolate.run(() async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/134.0.0.0',
+      );
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        throw HttpException('Server menjawab ${res.statusCode}');
+      }
+      Stream<List<int>> bytes = res;
+      if (Uri.parse(url).path.endsWith('.gz') &&
+          res.headers.value('content-encoding') != 'gzip') {
+        bytes = bytes.transform(gzip.decoder);
+      }
+      final reader = XmltvReader(wanted, DateTime.now());
+      await for (final chunk in bytes
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .timeout(const Duration(seconds: 25))) {
+        reader.add(chunk);
+      }
+      for (final list in reader.shows.values) {
+        list.sort((a, b) => a.start.compareTo(b.start));
+      }
+      return reader.shows;
+    } finally {
+      client.close(force: true);
+    }
+  });
+  if (result.isNotEmpty) {
+    _cachedGuide = result;
+    _cachedAt = DateTime.now();
+  }
+  return result;
+}
+
+/// "Acara (sampai 20.00) · lalu Acara Berikutnya", atau null jika belum tersedia.
 String? describeShows(List<Show>? list, DateTime now) {
   if (list == null) return null;
   String hm(DateTime t) =>
@@ -138,6 +161,6 @@ String? describeShows(List<Show>? list, DateTime now) {
   final first = upcoming.first;
   final head = first.start.isAfter(now)
       ? '${hm(first.start)} ${first.title}'
-      : '${first.title} (sampai ${hm(first.stop)})';
-  return upcoming.length > 1 ? '$head · lalu ${upcoming[1].title}' : head;
+      : '${first.title} (s.d. ${hm(first.stop)})';
+  return upcoming.length > 1 ? '$head · Lalu: ${upcoming[1].title}' : head;
 }

@@ -13,6 +13,7 @@ class WrappedSummary {
   final int uniqueArtists;
   final int activeDays;
   final int longestStreak;
+  final int currentStreak;
   final int peakHour;
   final List<int> hourlySeconds;
   final List<MapEntry<Song, int>> topSongs;
@@ -28,6 +29,7 @@ class WrappedSummary {
     required this.uniqueArtists,
     required this.activeDays,
     required this.longestStreak,
+    this.currentStreak = 0,
     required this.peakHour,
     required this.hourlySeconds,
     required this.topSongs,
@@ -840,6 +842,17 @@ class StorageService {
       auraLabel = 'Sunset Magenta • Warm Nostalgia';
     }
 
+    final nowDate = DateTime.now();
+    final today = DateTime(nowDate.year, nowDate.month, nowDate.day);
+    final int liveCurrentStreak;
+    if (prevDate == null) {
+      liveCurrentStreak = 0;
+    } else {
+      final lastDay = DateTime(prevDate.year, prevDate.month, prevDate.day);
+      final staleDays = today.difference(lastDay).inDays;
+      liveCurrentStreak = staleDays <= 1 ? currentStreak : 0;
+    }
+
     return WrappedSummary(
       totalSeconds: totalSeconds,
       totalPlays: totalPlays,
@@ -847,6 +860,7 @@ class StorageService {
       uniqueArtists: allArtists.length,
       activeDays: dayStrings.length,
       longestStreak: longestStreak,
+      currentStreak: liveCurrentStreak,
       peakHour: peakHour,
       hourlySeconds: hourly,
       topSongs: rankedSongs.take(5).toList(),

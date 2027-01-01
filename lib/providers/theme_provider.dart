@@ -9,7 +9,7 @@ class ThemeProvider extends ChangeNotifier {
   final bool isTvDevice;
 
   AppThemeStyle _themeStyle = AppThemeStyle.obsidianViolet;
-  AppFontStyle _fontStyle = AppFontStyle.astral;
+  AppFontStyle _fontStyle = AppFontStyle.googleSans;
   String _dohProvider = 'auto'; // auto, cloudflare, google, system
   bool _forceIpv4 = true;
   bool _tvModeManual = false;
@@ -36,7 +36,7 @@ class ThemeProvider extends ChangeNotifier {
         .get('theme_style', defaultValue: 'obsidianViolet')
         .toString();
     final savedFont = storage.settingsBox
-        .get('font_style', defaultValue: 'astral')
+        .get('font_style', defaultValue: 'googleSans')
         .toString();
 
     _themeStyle = AppThemeStyle.values.firstWhere(
@@ -45,7 +45,7 @@ class ThemeProvider extends ChangeNotifier {
     );
     _fontStyle = AppFontStyle.values.firstWhere(
       (e) => e.name == savedFont,
-      orElse: () => AppFontStyle.astral,
+      orElse: () => AppFontStyle.googleSans,
     );
     _dohProvider = storage.settingsBox
         .get('doh_provider', defaultValue: 'auto')

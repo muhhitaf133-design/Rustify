@@ -6,9 +6,9 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `background_prefetch_hls`, `background_prefetch_track`, `clean_mime_type`, `codec_priority`, `detect_hls_seg_ext`, `ensure_local_proxy`, `ensure_warm_worker_started`, `extension_from_mime`, `extract_m3u8_attr`, `extract_m3u8_num`, `extract_playlist_id`, `fetch_segment_bytes_retry`, `fetch_text_retry`, `find_cached_stream`, `get_client`, `get_dynamic_invidious_store`, `get_healthy_invidious_list`, `get_hls_store`, `get_http_client`, `get_in_flight_resolve_store`, `get_last_good_client_store`, `get_piped_list`, `get_proxy_store`, `get_stream_cache_dir`, `get_visitor_data`, `get_visitor_store`, `get_warm_notify`, `get_warm_queue_store`, `handle_hls_proxy_request`, `handle_proxy_connection`, `hd_image`, `load_or_fetch_hls_map`, `load_or_fetch_hls_segment`, `map_artist`, `map_track`, `open_range_response`, `parse_hls_byterange`, `parse_range_header`, `probe_stream_url_strict`, `prune_old_stream_cache`, `refresh_hls_manifest`, `register_hls_proxy_stream`, `register_proxy_stream`, `reset_visitor_data`, `resolve_and_verify_hls`, `resolve_direct_stream`, `resolve_download_source`, `resolve_or_reuse_stream`, `resolve_relative_url`, `resolve_stream_internal_sized`, `resolve_stream_internal`, `select_best_hls_audio_playlist`, `spawn_network_prewarm`, `stream_direct_range_to_socket`, `try_copy_completed_cache`, `try_innertube_client`, `try_one_invidious`, `try_one_piped`, `try_rustypipe_client`, `try_third_party_proxies_concurrent`, `verify_tail_range`, `write_bytes_with_optional_range`
+// These functions are ignored because they are not marked as `pub`: `background_prefetch_hls`, `background_prefetch_track`, `clean_mime_type`, `codec_priority`, `detect_hls_seg_ext`, `ensure_local_proxy`, `ensure_warm_worker_started`, `extension_from_mime`, `extract_live_video_id_from_html`, `extract_m3u8_attr`, `extract_m3u8_num`, `extract_playlist_id`, `extract_quoted_value_after`, `fetch_segment_bytes_retry`, `fetch_text_retry`, `find_cached_stream`, `get_client`, `get_dynamic_invidious_store`, `get_healthy_invidious_list`, `get_hls_store`, `get_http_client`, `get_in_flight_resolve_store`, `get_last_good_client_store`, `get_piped_list`, `get_proxy_store`, `get_stream_cache_dir`, `get_visitor_data`, `get_visitor_store`, `get_warm_notify`, `get_warm_queue_store`, `handle_hls_proxy_request`, `handle_proxy_connection`, `hd_image`, `load_or_fetch_hls_map`, `load_or_fetch_hls_segment`, `map_artist`, `map_track`, `open_range_response`, `parse_hls_byterange`, `parse_range_header`, `probe_stream_url_strict`, `prune_old_stream_cache`, `refresh_hls_manifest`, `register_hls_proxy_stream`, `register_proxy_stream`, `reset_visitor_data`, `resolve_and_verify_hls`, `resolve_direct_stream`, `resolve_download_source`, `resolve_or_reuse_stream`, `resolve_relative_url`, `resolve_stream_internal_sized`, `resolve_stream_internal`, `select_best_hls_audio_playlist`, `spawn_network_prewarm`, `stream_direct_range_to_socket`, `try_copy_completed_cache`, `try_innertube_client`, `try_innertube_live_hls`, `try_one_invidious`, `try_one_piped`, `try_rustypipe_client`, `try_third_party_proxies_concurrent`, `unescape_yt_url`, `verify_tail_range`, `write_bytes_with_optional_range`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DownloadSource`, `ForegroundActiveGuard`, `HlsCacheState`, `HlsSegmentSpec`, `InFlightResolve`, `InitialHeadStream`, `InnertubeClientCfg`, `InnertubeResult`, `ProbeOutcome`, `ResolvedDirectStream`, `ResolvedHlsStream`, `RunningFlagGuard`, `StreamSourceInfo`, `TrackCacheState`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Configure In-App DNS-over-HTTPS (`auto`, `cloudflare`, `google`, `system`) and IPv4 priority.
 Future<void> setNetworkConfig(
@@ -41,6 +41,16 @@ Future<AudioStreamInfo?> getCachedAudioStream({required String videoId}) =>
 
 Future<AudioStreamInfo> getAudioStream({required String videoId}) =>
     RustLib.instance.api.crateApiYoutubeGetAudioStream(videoId: videoId);
+
+Future<String> fetchTvText(
+        {required String url, String? referer, String? userAgent}) =>
+    RustLib.instance.api.crateApiYoutubeFetchTvText(
+        url: url, referer: referer, userAgent: userAgent);
+
+Future<YoutubeLiveStream?> resolveYoutubeLiveStream(
+        {required String channelOrUrl}) =>
+    RustLib.instance.api
+        .crateApiYoutubeResolveYoutubeLiveStream(channelOrUrl: channelOrUrl);
 
 Future<void> warmAudioStream({required String videoId}) =>
     RustLib.instance.api.crateApiYoutubeWarmAudioStream(videoId: videoId);
@@ -245,4 +255,39 @@ class SongItem {
           album == other.album &&
           thumbnailUrl == other.thumbnailUrl &&
           durationSecs == other.durationSecs;
+}
+
+class YoutubeLiveStream {
+  final String videoId;
+  final String title;
+  final String? hlsUrl;
+  final String userAgent;
+  final bool isLive;
+
+  const YoutubeLiveStream({
+    required this.videoId,
+    required this.title,
+    this.hlsUrl,
+    required this.userAgent,
+    required this.isLive,
+  });
+
+  @override
+  int get hashCode =>
+      videoId.hashCode ^
+      title.hashCode ^
+      hlsUrl.hashCode ^
+      userAgent.hashCode ^
+      isLive.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is YoutubeLiveStream &&
+          runtimeType == other.runtimeType &&
+          videoId == other.videoId &&
+          title == other.title &&
+          hlsUrl == other.hlsUrl &&
+          userAgent == other.userAgent &&
+          isLive == other.isLive;
 }

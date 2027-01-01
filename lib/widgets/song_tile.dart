@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../screens/artist_screen.dart';
 import '../services/mp3_export.dart';
 import '../src/rust/api/youtube.dart' as rust_yt;
+import 'alive_effects.dart';
 
 final Map<String, DateTime> _listWarmedAt = {};
 final Map<String, DateTime> _touchWarmedAt = {};
@@ -159,98 +160,120 @@ class SongTile extends StatelessWidget {
     return _ViewportWarmWrapper(
       song: song,
       enabled: !isLocalDevice && !isDownloaded,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) {
-          if (!isLocalDevice && !isDownloaded) {
-            warmSongOnTouch(song);
-          }
-        },
-        child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-        decoration: BoxDecoration(
-          color: isCurrent
-              ? p.accent.withValues(alpha: p.isLight ? 0.12 : 0.16)
-              : (p.isIos && p.isLight
-                  ? p.surface.withValues(alpha: 0.72)
-                  : Colors.transparent),
-          borderRadius: BorderRadius.circular(14),
-          border: isCurrent
-              ? Border.all(color: p.accent.withValues(alpha: 0.36))
-              : null,
-        ),
-        child: ListTile(
-          onTap: onTap,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          focusColor: p.accent.withValues(alpha: 0.28),
-          hoverColor: p.accent.withValues(alpha: 0.14),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-        leading: Stack(
-          alignment: Alignment.center,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(11),
-              child: song.thumbnailUrl.isNotEmpty
-                  ? CachedNetworkImage(
-                      imageUrl: song.thumbnailUrl,
-                      width: 52,
-                      memCacheWidth: 156,
-                      height: 52,
-                      fit: BoxFit.cover,
-                      errorWidget: (_, __, ___) => _localThumb(p, isLocalDevice),
+      child: TactileScale(
+        scaleDown: 0.98,
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) {
+            if (!isLocalDevice && !isDownloaded) {
+              warmSongOnTouch(song);
+            }
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            decoration: BoxDecoration(
+              color: isCurrent
+                  ? p.accent.withValues(alpha: p.isLight ? 0.12 : 0.16)
+                  : (p.isIos && p.isLight
+                      ? p.surface.withValues(alpha: 0.72)
+                      : Colors.transparent),
+              borderRadius: BorderRadius.circular(14),
+              border: isCurrent
+                  ? Border.all(
+                      color: p.accent.withValues(alpha: 0.34),
+                      width: 0.85,
                     )
-                  : _localThumb(p, isLocalDevice),
+                  : null,
             ),
-            if (isCurrent)
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  isPlaying
-                      ? Icons.graphic_eq_rounded
-                      : Icons.pause_rounded,
-                  color: Colors.white,
-                ),
+            child: ListTile(
+              onTap: onTap,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
+              focusColor: p.accent.withValues(alpha: 0.28),
+              hoverColor: p.accent.withValues(alpha: 0.14),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              leading: Stack(
+                alignment: Alignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: song.thumbnailUrl.isNotEmpty
+                        ? CachedNetworkImage(
+                            imageUrl: song.thumbnailUrl,
+                            width: 52,
+                            memCacheWidth: 156,
+                            height: 52,
+                            fit: BoxFit.cover,
+                            errorWidget: (_, __, ___) =>
+                                _localThumb(p, isLocalDevice),
+                          )
+                        : _localThumb(p, isLocalDevice),
+                  ),
+                  if (isCurrent)
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.52),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Center(
+                        child: isPlaying
+                            ? LiveEqualizerBars(
+                                isPlaying: true,
+                                color: Colors.white,
+                                size: 20,
+                              )
+                            : const Icon(
+                                Icons.pause_rounded,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                      ),
+                    ),
+                ],
               ),
-          ],
-        ),
-        title: Text(
-          song.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-            fontSize: 14.5,
-            color: isCurrent ? p.accent : p.textPrimary,
-          ),
-        ),
-        subtitle: Row(
-          children: [
-            if (isDownloaded || isLocalDevice) ...[
-              Icon(
-                isLocalDevice
-                    ? Icons.sd_storage_rounded
-                    : Icons.offline_pin_rounded,
-                size: 14,
-                color:
-                    isLocalDevice ? p.accentGlow : RustifyPalette.spotifyGreen,
-              ),
-              const SizedBox(width: 4),
-            ],
-            Expanded(
-              child: Text(
-                '${song.artist} • ${song.formattedDuration}',
+              title: Text(
+                song.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: p.textSecondary, fontSize: 12.5),
+                style: TextStyle(
+                  fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
+                  fontSize: 14.5,
+                  letterSpacing: -0.2,
+                  color: isCurrent ? p.accentGlow : p.textPrimary,
+                ),
               ),
-            ),
-          ],
-        ),
+              subtitle: Row(
+                children: [
+                  if (isDownloaded || isLocalDevice) ...[
+                    Icon(
+                      isLocalDevice
+                          ? Icons.sd_storage_rounded
+                          : Icons.offline_pin_rounded,
+                      size: 14,
+                      color: isLocalDevice
+                          ? p.accentGlow
+                          : RustifyPalette.spotifyGreen,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Expanded(
+                    child: Text(
+                      '${song.artist} • ${song.formattedDuration}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 12.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -285,6 +308,7 @@ class SongTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
       ),
       ),

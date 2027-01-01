@@ -60,6 +60,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SongItem dco_decode_box_autoadd_song_item(dynamic raw);
 
   @protected
+  YoutubeLiveStream dco_decode_box_autoadd_youtube_live_stream(dynamic raw);
+
+  @protected
   DetectedTrack dco_decode_detected_track(dynamic raw);
 
   @protected
@@ -99,6 +102,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SongItem? dco_decode_opt_box_autoadd_song_item(dynamic raw);
 
   @protected
+  YoutubeLiveStream? dco_decode_opt_box_autoadd_youtube_live_stream(
+      dynamic raw);
+
+  @protected
   PlaylistResult dco_decode_playlist_result(dynamic raw);
 
   @protected
@@ -115,6 +122,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  YoutubeLiveStream dco_decode_youtube_live_stream(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -152,6 +162,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SongItem sse_decode_box_autoadd_song_item(SseDeserializer deserializer);
+
+  @protected
+  YoutubeLiveStream sse_decode_box_autoadd_youtube_live_stream(
+      SseDeserializer deserializer);
 
   @protected
   DetectedTrack sse_decode_detected_track(SseDeserializer deserializer);
@@ -194,6 +208,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SongItem? sse_decode_opt_box_autoadd_song_item(SseDeserializer deserializer);
 
   @protected
+  YoutubeLiveStream? sse_decode_opt_box_autoadd_youtube_live_stream(
+      SseDeserializer deserializer);
+
+  @protected
   PlaylistResult sse_decode_playlist_result(SseDeserializer deserializer);
 
   @protected
@@ -211,6 +229,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  YoutubeLiveStream sse_decode_youtube_live_stream(
+      SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -253,6 +275,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_song_item(
       SongItem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_youtube_live_stream(
+      YoutubeLiveStream self, SseSerializer serializer);
 
   @protected
   void sse_encode_detected_track(DetectedTrack self, SseSerializer serializer);
@@ -300,6 +326,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       SongItem? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_youtube_live_stream(
+      YoutubeLiveStream? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_playlist_result(
       PlaylistResult self, SseSerializer serializer);
 
@@ -318,6 +348,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_youtube_live_stream(
+      YoutubeLiveStream self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);

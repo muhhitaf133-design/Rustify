@@ -7,8 +7,10 @@ import '../providers/equalizer_provider.dart';
 import '../providers/library_provider.dart';
 import '../providers/player_provider.dart';
 import '../providers/theme_provider.dart';
-import '../services/audio_handler.dart';
+import '../services/artwork_palette.dart';
+import '../services/audio_handler.dart' as ah;
 import '../theme/app_theme.dart';
+import '../widgets/alive_effects.dart';
 import '../widgets/song_tile.dart';
 import '../widgets/tv_focusable.dart';
 import 'equalizer_screen.dart';
@@ -186,201 +188,283 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
         return KeyEventResult.ignored;
       },
-      child: Scaffold(
-      backgroundColor: const Color(0xFF0A0812),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  p.accentDeep.withValues(alpha: 0.36),
-                  const Color(0xFF07060F),
-                ],
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                            size: 32, color: Colors.white),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                      Expanded(
-                        child: Column(
+      child: ValueListenableBuilder<Color?>(
+        valueListenable: ArtworkPaletteService.activeColor,
+        builder: (_, artColor, __) {
+          final moodColor = artColor ?? p.accentDeep;
+          return Scaffold(
+            backgroundColor: const Color(0xFF07080C),
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 650),
+                  curve: Curves.easeOutCubic,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.45, 1.0],
+                      colors: [
+                        moodColor.withValues(alpha: 0.48),
+                        Color.lerp(const Color(0xFF090A0F), moodColor, 0.14)!,
+                        const Color(0xFF07080C),
+                      ],
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 22, vertical: 8),
+                    child: Column(
+                      children: [
+                        Row(
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: (isDownloaded
-                                        ? RustifyPalette.spotifyGreen
-                                        : p.accent)
-                                    .withValues(alpha: 0.24),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.25),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
+                            IconButton(
+                              icon: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 32,
+                                  color: Colors.white),
+                              onPressed: () => Navigator.pop(context),
+                            ),
+                            Expanded(
+                              child: Column(
                                 children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: Image.asset(
-                                      'assets/images/logo_rustify.png',
-                                      width: 14,
-                                      height: 14,
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 4.5),
+                                    decoration: BoxDecoration(
+                                      color: (isDownloaded
+                                              ? RustifyPalette.spotifyGreen
+                                              : moodColor)
+                                          .withValues(alpha: 0.24),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color:
+                                            Colors.white.withValues(alpha: 0.18),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (player.isPlaying)
+                                          LiveEqualizerBars(
+                                            isPlaying: true,
+                                            color: isDownloaded
+                                                ? RustifyPalette.spotifyGreen
+                                                : Colors.white,
+                                            size: 12,
+                                          )
+                                        else
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            child: Image.asset(
+                                              'assets/images/logo_rustify.png',
+                                              width: 14,
+                                              height: 14,
+                                            ),
+                                          ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          badgeLabel,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            letterSpacing: 0.9,
+                                            fontWeight: FontWeight.w700,
+                                            color: isDownloaded
+                                                ? RustifyPalette.spotifyGreen
+                                                : Colors.white,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    badgeLabel,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      letterSpacing: 1.0,
-                                      fontWeight: FontWeight.w800,
-                                      color: isDownloaded
-                                          ? RustifyPalette.spotifyGreen
-                                          : Colors.white,
+                                  if (player.sleepRemaining != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        'Sleep timer: ${_fmt(player.sleepRemaining!)}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.white70,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures()
+                                          ],
+                                        ),
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
-                            if (player.sleepRemaining != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 3),
-                                child: Text(
-                                  'Sleep timer: ${_fmt(player.sleepRemaining!)}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.white70,
-                                  ),
-                                ),
+                            const CastButton(),
+                            IconButton(
+                              icon: Icon(
+                                Icons.equalizer_rounded,
+                                color: eq.eqEnabled
+                                    ? p.accentGlow
+                                    : Colors.white70,
                               ),
+                              tooltip: 'Equalizer & Efek Suara',
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const EqualizerScreen(),
+                                  ),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                Icons.timer_outlined,
+                                color: player.sleepRemaining != null
+                                    ? p.accentGlow
+                                    : Colors.white70,
+                              ),
+                              tooltip: 'Sleep Timer',
+                              onPressed: () =>
+                                  _showSleepTimerSheet(context, player),
+                            ),
                           ],
                         ),
-                      ),
-                      const CastButton(),
-                      IconButton(
-                        icon: Icon(
-                          Icons.equalizer_rounded,
-                          color: eq.eqEnabled ? p.accentGlow : Colors.white70,
-                        ),
-                        tooltip: 'Equalizer & Efek Suara',
-                        onPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const EqualizerScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          Icons.timer_outlined,
-                          color: player.sleepRemaining != null
-                              ? p.accentGlow
-                              : Colors.white70,
-                        ),
-                        tooltip: 'Sleep Timer',
-                        onPressed: () => _showSleepTimerSheet(context, player),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: isWideTv
-                        ? Row(
-                            children: [
-                              Expanded(
-                                flex: 4,
-                                child: Center(
-                                  child: AspectRatio(
-                                    aspectRatio: 1,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(24),
-                                        border: Border.all(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.24),
-                                          width: 1.4,
-                                        ),
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(24),
-                                        child: song.thumbnailUrl.isNotEmpty
-                                            ? CachedNetworkImage(
-                                                imageUrl: song.thumbnailUrl,
-                                                memCacheWidth: 720,
-                                                fit: BoxFit.cover,
-                                                errorWidget: (_, __, ___) =>
-                                                    _fallbackHeroArt(p),
-                                              )
-                                            : _fallbackHeroArt(p),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 24),
-                              Expanded(
-                                flex: 6,
-                                child: _buildLyricsPanel(player, p),
-                              ),
-                            ],
-                          )
-                        : AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 280),
-                            child: _lyricsMode
-                                ? _buildLyricsPanel(player, p)
-                                : Center(
-                                    key: const ValueKey('artwork'),
-                                    child: GestureDetector(
-                                      onTap: () =>
-                                          setState(() => _lyricsMode = true),
-                                      child: AspectRatio(
-                                        aspectRatio: 1,
-                                        child: Container(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(
-                                                p.isIos ? 20 : 28),
-                                            border: Border.all(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.24),
-                                              width: 1.2,
+                        const SizedBox(height: 12),
+                        Expanded(
+                          child: isWideTv
+                              ? Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 4,
+                                      child: Center(
+                                        child: AnimatedScale(
+                                          scale: player.isPlaying ? 1.0 : 0.93,
+                                          duration:
+                                              const Duration(milliseconds: 360),
+                                          curve: Curves.easeOutCubic,
+                                          child: AspectRatio(
+                                            aspectRatio: 1,
+                                            child: AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 550),
+                                              decoration: BoxDecoration(
+                                                borderRadius:
+                                                    BorderRadius.circular(24),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: moodColor.withValues(
+                                                        alpha: player.isPlaying
+                                                            ? 0.42
+                                                            : 0.16),
+                                                    blurRadius: 34,
+                                                    spreadRadius: 2,
+                                                    offset: const Offset(0, 12),
+                                                  ),
+                                                ],
+                                                border: Border.all(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.16),
+                                                  width: 1.0,
+                                                ),
+                                              ),
+                                              child: ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(24),
+                                                child: song
+                                                        .thumbnailUrl.isNotEmpty
+                                                    ? CachedNetworkImage(
+                                                        imageUrl:
+                                                            song.thumbnailUrl,
+                                                        memCacheWidth: 720,
+                                                        fit: BoxFit.cover,
+                                                        errorWidget: (_, __,
+                                                                ___) =>
+                                                            _fallbackHeroArt(p),
+                                                      )
+                                                    : _fallbackHeroArt(p),
+                                              ),
                                             ),
                                           ),
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                                p.isIos ? 20 : 28),
-                                            child: song.thumbnailUrl.isNotEmpty
-                                                ? CachedNetworkImage(
-                                                    imageUrl: song.thumbnailUrl,
-                                                    memCacheWidth: 720,
-                                                    fit: BoxFit.cover,
-                                                    errorWidget: (_, __, ___) =>
-                                                        _fallbackHeroArt(p),
-                                                  )
-                                                : _fallbackHeroArt(p),
-                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                          ),
-                  ),
+                                    const SizedBox(width: 24),
+                                    Expanded(
+                                      flex: 6,
+                                      child: _buildLyricsPanel(player, p),
+                                    ),
+                                  ],
+                                )
+                              : AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 280),
+                                  child: _lyricsMode
+                                      ? _buildLyricsPanel(player, p)
+                                      : Center(
+                                          key: const ValueKey('artwork'),
+                                          child: GestureDetector(
+                                            onTap: () => setState(
+                                                () => _lyricsMode = true),
+                                            child: AnimatedScale(
+                                              scale:
+                                                  player.isPlaying ? 1.0 : 0.93,
+                                              duration: const Duration(
+                                                  milliseconds: 360),
+                                              curve: Curves.easeOutCubic,
+                                              child: AspectRatio(
+                                                aspectRatio: 1,
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                      milliseconds: 550),
+                                                  decoration: BoxDecoration(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            p.isIos ? 20 : 26),
+                                                    boxShadow: [
+                                                      BoxShadow(
+                                                        color: moodColor
+                                                            .withValues(
+                                                                alpha: player
+                                                                        .isPlaying
+                                                                    ? 0.44
+                                                                    : 0.16),
+                                                        blurRadius: 36,
+                                                        spreadRadius: 2,
+                                                        offset:
+                                                            const Offset(0, 14),
+                                                      ),
+                                                    ],
+                                                    border: Border.all(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                              alpha: 0.16),
+                                                      width: 1.0,
+                                                    ),
+                                                  ),
+                                                  child: ClipRRect(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            p.isIos ? 20 : 26),
+                                                    child: song.thumbnailUrl
+                                                            .isNotEmpty
+                                                        ? CachedNetworkImage(
+                                                            imageUrl: song
+                                                                .thumbnailUrl,
+                                                            memCacheWidth: 720,
+                                                            fit: BoxFit.cover,
+                                                            errorWidget: (_, __,
+                                                                    ___) =>
+                                                                _fallbackHeroArt(
+                                                                    p),
+                                                          )
+                                                        : _fallbackHeroArt(p),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                        ),
                   const SizedBox(height: 14),
                   if (player.lastError != null)
                     TvFocusable(
@@ -580,12 +664,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(_fmt(player.position),
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.white60)),
-                        Text(_fmt(player.duration),
-                            style: const TextStyle(
-                                fontSize: 12, color: Colors.white60)),
+                        Text(
+                          _fmt(player.position),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.white60,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Text(
+                          _fmt(player.duration),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.white60,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -607,34 +701,44 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             size: 36, color: Colors.white),
                         onPressed: player.skipToPrevious,
                       ),
-                      Container(
-                        width: 68,
-                        height: 68,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: p.brandGradient,
-                          border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.35)),
-                        ),
-                        child: IconButton(
-                          autofocus: isWideTv,
-                          icon: player.isLoading
-                              ? const SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(
+                      TactileScale(
+                        scaleDown: 0.90,
+                        child: Container(
+                          width: 68,
+                          height: 68,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: p.brandGradient,
+                            boxShadow: [
+                              BoxShadow(
+                                color: p.accent.withValues(alpha: 0.35),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.25)),
+                          ),
+                          child: IconButton(
+                            autofocus: isWideTv,
+                            icon: player.isLoading
+                                ? const SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: CircularProgressIndicator(
+                                      color: Colors.white,
+                                      strokeWidth: 3,
+                                    ),
+                                  )
+                                : Icon(
+                                    player.isPlaying
+                                        ? Icons.pause_rounded
+                                        : Icons.play_arrow_rounded,
+                                    size: 38,
                                     color: Colors.white,
-                                    strokeWidth: 3,
                                   ),
-                                )
-                              : Icon(
-                                  player.isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  size: 38,
-                                  color: Colors.white,
-                                ),
-                          onPressed: player.togglePlayPause,
+                            onPressed: player.togglePlayPause,
+                          ),
                         ),
                       ),
                       IconButton(
@@ -644,10 +748,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                       IconButton(
                         icon: Icon(
-                          player.repeatMode == RepeatMode.one
+                          player.repeatMode == ah.RepeatMode.one
                               ? Icons.repeat_one_rounded
                               : Icons.repeat_rounded,
-                          color: player.repeatMode != RepeatMode.off
+                          color: player.repeatMode != ah.RepeatMode.off
                               ? p.accentGlow
                               : Colors.white54,
                         ),
@@ -691,6 +795,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ],
       ),
+      );
+        },
       ),
     );
   }

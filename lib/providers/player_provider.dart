@@ -4,6 +4,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:ytm_rust_player/src/rust/api/lyrics.dart' as rust_lyrics;
 import '../models/lyric_line.dart';
 import '../models/song.dart';
+import '../services/artwork_palette.dart';
 import '../services/audio_handler.dart';
 
 class PlayerProvider extends ChangeNotifier {
@@ -55,8 +56,10 @@ class PlayerProvider extends ChangeNotifier {
 
     _subs.add(audioHandler.onQueueChanged.listen((_) {
       _maybeLoadLyricsForCurrent();
+      unawaited(ArtworkPaletteService.syncForSong(currentSong));
       notifyListeners();
     }));
+    unawaited(ArtworkPaletteService.syncForSong(currentSong));
   }
 
   Song? get currentSong => audioHandler.currentSong;

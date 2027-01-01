@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.9.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1049153746;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -873910679;
 
 // Section: executor
 
@@ -255,6 +255,49 @@ fn wire__crate__api__lyrics__fetch_lyrics_impl(
                             api_title,
                             api_artist,
                             api_duration_secs,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__youtube__fetch_tv_text_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fetch_tv_text",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_url = <String>::sse_decode(&mut deserializer);
+            let api_referer = <Option<String>>::sse_decode(&mut deserializer);
+            let api_user_agent = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::youtube::fetch_tv_text(
+                            api_url,
+                            api_referer,
+                            api_user_agent,
                         )
                         .await?;
                         Ok(output_ok)
@@ -705,6 +748,44 @@ fn wire__crate__api__youtube__reset_network_session_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::youtube::reset_network_session().await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__youtube__resolve_youtube_live_stream_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "resolve_youtube_live_stream",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_channel_or_url = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::youtube::resolve_youtube_live_stream(api_channel_or_url)
+                                .await?;
                         Ok(output_ok)
                     })()
                     .await,
@@ -1215,6 +1296,19 @@ impl SseDecode for Option<crate::api::youtube::SongItem> {
     }
 }
 
+impl SseDecode for Option<crate::api::youtube::YoutubeLiveStream> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::youtube::YoutubeLiveStream>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::youtube::PlaylistResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1300,6 +1394,24 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for crate::api::youtube::YoutubeLiveStream {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_videoId = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_hlsUrl = <Option<String>>::sse_decode(deserializer);
+        let mut var_userAgent = <String>::sse_decode(deserializer);
+        let mut var_isLive = <bool>::sse_decode(deserializer);
+        return crate::api::youtube::YoutubeLiveStream {
+            video_id: var_videoId,
+            title: var_title,
+            hls_url: var_hlsUrl,
+            user_agent: var_userAgent,
+            is_live: var_isLive,
+        };
+    }
+}
+
 impl SseDecode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1325,47 +1437,54 @@ fn pde_ffi_dispatcher_primary_impl(
         3 => wire__crate__api__downloader__download_audio_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__downloader__encode_mp3_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__lyrics__fetch_lyrics_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__youtube__get_album_tracks_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__youtube__get_artist_page_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__youtube__get_audio_stream_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__youtube__get_cached_audio_stream_impl(
+        6 => wire__crate__api__youtube__fetch_tv_text_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__youtube__get_album_tracks_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__youtube__get_artist_page_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__youtube__get_audio_stream_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__youtube__get_cached_audio_stream_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => wire__crate__api__youtube__get_loudness_impl(port, ptr, rust_vec_len, data_len),
-        11 => {
+        11 => wire__crate__api__youtube__get_loudness_impl(port, ptr, rust_vec_len, data_len),
+        12 => {
             wire__crate__api__youtube__get_playlist_tracks_impl(port, ptr, rust_vec_len, data_len)
         }
-        12 => wire__crate__api__youtube__get_related_tracks_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__youtube__get_search_suggestions_impl(
+        13 => wire__crate__api__youtube__get_related_tracks_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__youtube__get_search_suggestions_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        14 => wire__crate__api__spotify__import_spotify_url_impl(port, ptr, rust_vec_len, data_len),
-        15 => {
+        15 => wire__crate__api__spotify__import_spotify_url_impl(port, ptr, rust_vec_len, data_len),
+        16 => {
             wire__crate__api__youtube__init_youtube_client_impl(port, ptr, rust_vec_len, data_len)
         }
-        16 => wire__crate__api__youtube__invalidate_stream_cache_impl(
+        17 => wire__crate__api__youtube__invalidate_stream_cache_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => {
+        18 => {
             wire__crate__api__youtube__reset_network_session_impl(port, ptr, rust_vec_len, data_len)
         }
-        18 => wire__crate__api__youtube__search_artists_impl(port, ptr, rust_vec_len, data_len),
-        19 => {
+        19 => wire__crate__api__youtube__resolve_youtube_live_stream_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        20 => wire__crate__api__youtube__search_artists_impl(port, ptr, rust_vec_len, data_len),
+        21 => {
             wire__crate__api__lyrics__search_lyrics_manual_impl(port, ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__api__youtube__search_music_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__youtube__set_network_config_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__youtube__warm_audio_stream_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__youtube__warm_audio_streams_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__youtube__search_music_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__youtube__set_network_config_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__youtube__warm_audio_stream_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__youtube__warm_audio_streams_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1625,6 +1744,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::spotify::SpotifyImportProgres
         self
     }
 }
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::youtube::YoutubeLiveStream {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.video_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.hls_url.into_into_dart().into_dart(),
+            self.user_agent.into_into_dart().into_dart(),
+            self.is_live.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::youtube::YoutubeLiveStream
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::youtube::YoutubeLiveStream>
+    for crate::api::youtube::YoutubeLiveStream
+{
+    fn into_into_dart(self) -> crate::api::youtube::YoutubeLiveStream {
+        self
+    }
+}
 
 impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -1833,6 +1976,16 @@ impl SseEncode for Option<crate::api::youtube::SongItem> {
     }
 }
 
+impl SseEncode for Option<crate::api::youtube::YoutubeLiveStream> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::youtube::YoutubeLiveStream>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::youtube::PlaylistResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1889,6 +2042,17 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for crate::api::youtube::YoutubeLiveStream {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.video_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.hls_url, serializer);
+        <String>::sse_encode(self.user_agent, serializer);
+        <bool>::sse_encode(self.is_live, serializer);
+    }
 }
 
 impl SseEncode for i32 {

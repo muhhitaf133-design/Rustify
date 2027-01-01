@@ -3564,6 +3564,266 @@ pub async fn get_audio_stream(video_id: String) -> Result<AudioStreamInfo> {
     resolve_or_reuse_stream(video_id, true).await
 }
 
+#[derive(Debug, Clone)]
+pub struct YoutubeLiveStream {
+    pub video_id: String,
+    pub title: String,
+    pub hls_url: Option<String>,
+    pub user_agent: String,
+    pub is_live: bool,
+}
+
+fn unescape_yt_url(raw: &str) -> String {
+    raw.replace("\\u0026", "&")
+        .replace("\\/", "/")
+        .replace("&amp;", "&")
+}
+
+fn extract_quoted_value_after(haystack: &str, needle: &str) -> Option<String> {
+    let idx = haystack.find(needle)?;
+    let rest = &haystack[idx + needle.len()..];
+    let end = rest.find('"')?;
+    Some(unescape_yt_url(&rest[..end]))
+}
+
+fn extract_live_video_id_from_html(html: &str) -> Option<String> {
+    for pat in [
+        "<link rel=\"canonical\" href=\"https://www.youtube.com/watch?v=",
+        "\"videoDetails\":{\"videoId\":\"",
+        "\"videoId\":\"",
+    ] {
+        if let Some(val) = extract_quoted_value_after(html, pat) {
+            let clean: String = val
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                .collect();
+            if clean.len() == 11 {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+pub async fn fetch_tv_text(
+    url: String,
+    referer: Option<String>,
+    user_agent: Option<String>,
+) -> Result<String> {
+    let http = get_http_client()?;
+    let ua = user_agent
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
+    let mut req = http
+        .get(url.trim())
+        .header("User-Agent", ua)
+        .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8");
+    if let Some(r) = referer.as_deref().filter(|s| !s.trim().is_empty()) {
+        req = req.header("Referer", r);
+    }
+    let resp = tokio::time::timeout(Duration::from_secs(7), req.send())
+        .await
+        .context("HTTP timeout")?
+        .context("HTTP request failed")?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(anyhow!("HTTP {}", status.as_u16()));
+    }
+    let body = tokio::time::timeout(Duration::from_secs(10), resp.text())
+        .await
+        .context("Body timeout")?
+        .context("Read text failed")?;
+    Ok(body)
+}
+
+async fn try_innertube_live_hls(
+    http: &reqwest::Client,
+    video_id: &str,
+    cfg: &InnertubeClientCfg,
+) -> Option<(String, String)> {
+    let mut client_obj = Map::new();
+    client_obj.insert("clientName".to_string(), json!(cfg.client_name));
+    client_obj.insert("clientVersion".to_string(), json!(cfg.client_version));
+    client_obj.insert("osName".to_string(), json!(cfg.os_name));
+    if !cfg.os_version.is_empty() {
+        client_obj.insert("osVersion".to_string(), json!(cfg.os_version));
+    }
+    if let Some(make) = cfg.device_make {
+        client_obj.insert("deviceMake".to_string(), json!(make));
+    }
+    if let Some(model) = cfg.device_model {
+        client_obj.insert("deviceModel".to_string(), json!(model));
+    }
+    if let Some(sdk) = cfg.android_sdk {
+        client_obj.insert("androidSdkVersion".to_string(), json!(sdk));
+    }
+
+    let mut context_obj = Map::new();
+    context_obj.insert("client".to_string(), Value::Object(client_obj));
+    if let Some(embed) = cfg.embed_url {
+        context_obj.insert("thirdParty".to_string(), json!({ "embedUrl": embed }));
+    }
+
+    let payload = json!({
+        "videoId": video_id,
+        "context": Value::Object(context_obj),
+        "contentCheckOk": true,
+        "racyCheckOk": true
+    });
+
+    let mut req = http
+        .post("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", cfg.user_agent)
+        .header("X-YouTube-Client-Name", cfg.header_client_name)
+        .header("X-YouTube-Client-Version", cfg.client_version)
+        .header("Content-Type", "application/json");
+    if cfg.send_origin {
+        req = req
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", format!("https://www.youtube.com/embed/{}", video_id));
+    }
+
+    let resp = tokio::time::timeout(Duration::from_millis(3200), req.json(&payload).send())
+        .await
+        .ok()?
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let data: Value = resp.json().await.ok()?;
+    if data["playabilityStatus"]["status"].as_str() != Some("OK") {
+        return None;
+    }
+
+    if let Some(hls) = data["streamingData"]["hlsManifestUrl"]
+        .as_str()
+        .filter(|u| u.starts_with("http"))
+    {
+        return Some((hls.to_string(), cfg.user_agent.to_string()));
+    }
+
+    if let Some(formats) = data["streamingData"]["formats"].as_array() {
+        for f in formats {
+            let mime = f["mimeType"].as_str().unwrap_or("");
+            if mime.starts_with("video/mp4") {
+                if let Some(u) = f["url"].as_str().filter(|s| s.starts_with("http")) {
+                    return Some((u.to_string(), cfg.user_agent.to_string()));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub async fn resolve_youtube_live_stream(
+    channel_or_url: String,
+) -> Result<Option<YoutubeLiveStream>> {
+    let trimmed = channel_or_url.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let http = get_http_client()?;
+    let desktop_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+
+    let mut video_id = if trimmed.len() == 11
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    };
+    let mut title = String::new();
+    let mut is_live = false;
+    let mut html_hls: Option<String> = None;
+
+    if video_id.is_none() {
+        let resp = tokio::time::timeout(
+            Duration::from_secs(6),
+            http.get(trimmed)
+                .header("User-Agent", desktop_ua)
+                .header("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
+                .send(),
+        )
+        .await
+        .context("YouTube Live timeout")?
+        .context("Gagal membuka halaman live")?;
+
+        if resp.status().is_success() {
+            let html = tokio::time::timeout(Duration::from_secs(6), resp.text())
+                .await
+                .unwrap_or(Ok(String::new()))
+                .unwrap_or_default();
+            is_live = html.contains("\"isLive\":true");
+            video_id = extract_live_video_id_from_html(&html);
+            if let Some(t) = extract_quoted_value_after(&html, "\"title\":\"") {
+                title = t;
+            }
+            if let Some(h) = extract_quoted_value_after(&html, "\"hlsManifestUrl\":\"") {
+                if h.starts_with("http") {
+                    html_hls = Some(h);
+                }
+            }
+        }
+    }
+
+    let Some(vid) = video_id else {
+        return Ok(None);
+    };
+
+    if let Some(ref manifest) = html_hls {
+        if let Ok(Ok(r)) = tokio::time::timeout(
+            Duration::from_millis(2500),
+            http.get(manifest).header("User-Agent", desktop_ua).send(),
+        )
+        .await
+        {
+            if r.status().is_success() {
+                return Ok(Some(YoutubeLiveStream {
+                    video_id: vid,
+                    title,
+                    hls_url: Some(manifest.clone()),
+                    user_agent: desktop_ua.to_string(),
+                    is_live: true,
+                }));
+            }
+        }
+    }
+
+    // Try iOS / Android VR / Embed Innertube clients concurrently for native HLS URL
+    let mut futs = FuturesUnordered::new();
+    for cfg in INNERTUBE_CLIENTS {
+        if matches!(cfg.label, "IOS_20" | "ANDROID_VR_160" | "WEB_EMBED") {
+            let v = vid.clone();
+            let client = &http;
+            futs.push(async move { try_innertube_live_hls(client, &v, cfg).await });
+        }
+    }
+
+    while let Some(res) = futs.next().await {
+        if let Some((hls, ua)) = res {
+            return Ok(Some(YoutubeLiveStream {
+                video_id: vid,
+                title,
+                hls_url: Some(hls),
+                user_agent: ua,
+                is_live: true,
+            }));
+        }
+    }
+
+    Ok(Some(YoutubeLiveStream {
+        video_id: vid,
+        title,
+        hls_url: None,
+        user_agent: desktop_ua.to_string(),
+        is_live,
+    }))
+}
+
 pub async fn warm_audio_stream(video_id: String) -> Result<()> {
     let trimmed = video_id.trim().to_string();
     if trimmed.is_empty() {
@@ -3872,5 +4132,18 @@ mod image_tests {
         assert_eq!(f("https://lh3.googleusercontent.com/a=w60-h60-l90-rj"), "https://lh3.googleusercontent.com/a=w544-h544-l90-rj");
         assert_eq!(f("https://yt3.ggpht.com/a=s88-c"), "https://yt3.ggpht.com/a=s544");
         assert_eq!(f("https://i.ytimg.com/vi/x/hq.jpg?a=1"), "https://i.ytimg.com/vi/x/hq.jpg?a=1");
+    }
+
+    #[test]
+    fn tv_live_extract() {
+        let sample = r#"<html><link rel="canonical" href="https://www.youtube.com/watch?v=MhqUkrFbP9U"><script>var x={"isLive":true,"hlsManifestUrl":"https:\/\/manifest.googlevideo.com\/api\/manifest\/hls_variant\/a\u0026b=1"};</script></html>"#;
+        assert_eq!(
+            super::extract_live_video_id_from_html(sample).as_deref(),
+            Some("MhqUkrFbP9U")
+        );
+        assert_eq!(
+            super::extract_quoted_value_after(sample, "\"hlsManifestUrl\":\"").as_deref(),
+            Some("https://manifest.googlevideo.com/api/manifest/hls_variant/a&b=1")
+        );
     }
 }

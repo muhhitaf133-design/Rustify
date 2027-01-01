@@ -532,10 +532,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                 ),
                                 subtitle: Text(
-                                  font == AppFontStyle.astral
-                                      ? 'Geometris futuristik — ciri khas Rustify'
-                                      : (font == AppFontStyle.iosClean
-                                          ? 'Bersih & rapi ala antarmuka iOS'
+                                  font == AppFontStyle.googleSans
+                                      ? 'Geometris humanis bersih, tegas & modern — bawaan'
+                                      : (font == AppFontStyle.plusJakarta
+                                          ? 'Editorial modern berkarakter — nyaman dibaca lama'
                                           : 'Font bawaan sistem Android'),
                                   style: TextStyle(
                                     fontFamily: sampleFamily,

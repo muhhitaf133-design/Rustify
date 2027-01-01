@@ -9,7 +9,9 @@ import '../providers/equalizer_provider.dart';
 import '../providers/library_provider.dart';
 import '../providers/player_provider.dart';
 import '../providers/theme_provider.dart';
+import '../services/artwork_palette.dart';
 import '../theme/app_theme.dart';
+import '../widgets/alive_effects.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/tv_focusable.dart';
 import '../widgets/mini_player.dart';
@@ -97,37 +99,6 @@ class _HomeScreenState extends State<HomeScreen> {
     'Hindia Evaluasi',
     'Tulus Hati Hati di Jalan',
     'Lofi Study Beats',
-  ];
-
-  static const List<_MoodTile> _homeMoodCards = [
-    _MoodTile(
-      title: 'Top Indonesia',
-      subtitle: 'Lagu viral & populer',
-      query: 'Top Hits Indonesia',
-      icon: Icons.local_fire_department_rounded,
-      colors: [Color(0xFF7C3AED), Color(0xFF4C1D95)],
-    ),
-    _MoodTile(
-      title: 'Indie & Senja',
-      subtitle: 'Santai sore & akustik',
-      query: 'Indie Indonesia',
-      icon: Icons.wb_twilight_rounded,
-      colors: [Color(0xFF9333EA), Color(0xFF581C87)],
-    ),
-    _MoodTile(
-      title: 'Lo-Fi Fokus',
-      subtitle: 'Belajar & kerja tenang',
-      query: 'Lo-Fi Chill Beats',
-      icon: Icons.headphones_rounded,
-      colors: [Color(0xFF4F46E5), Color(0xFF312E81)],
-    ),
-    _MoodTile(
-      title: 'Pop Global',
-      subtitle: 'Chart dunia hari ini',
-      query: 'Pop Global Hits',
-      icon: Icons.public_rounded,
-      colors: [Color(0xFFDB2777), Color(0xFF831843)],
-    ),
   ];
 
   static const List<_MoodTile> _exploreCategories = [
@@ -579,15 +550,46 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
     );
 
+    Widget ambientBackdrop(Widget content) {
+      return ValueListenableBuilder<Color?>(
+        valueListenable: ArtworkPaletteService.activeColor,
+        child: content,
+        builder: (context, artColor, child) {
+          final baseColor = artColor ?? p.accent;
+          final topAlpha = p.isLight
+              ? (artColor != null ? 0.12 : 0.06)
+              : (artColor != null ? 0.25 : 0.12);
+          final midAlpha = topAlpha * 0.34;
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 650),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0.0, 0.34, 0.72, 1.0],
+                colors: [
+                  Color.alphaBlend(baseColor.withValues(alpha: topAlpha), p.bg),
+                  Color.alphaBlend(baseColor.withValues(alpha: midAlpha), p.bg),
+                  p.bg,
+                  p.bg,
+                ],
+              ),
+            ),
+            child: child,
+          );
+        },
+      );
+    }
+
     if (isWideTv) {
       return Focus(
         canRequestFocus: false,
         skipTraversal: true,
         onKeyEvent: _handleTvMediaKey,
         child: Scaffold(
-          body: Container(
-            decoration: BoxDecoration(gradient: p.bgGradient),
-            child: Row(
+          body: ambientBackdrop(
+            Row(
               children: [
                 _buildTvSidebar(p),
                 Expanded(
@@ -613,9 +615,8 @@ class _HomeScreenState extends State<HomeScreen> {
       skipTraversal: true,
       onKeyEvent: _handleTvMediaKey,
       child: Scaffold(
-        body: Container(
-          decoration: BoxDecoration(gradient: p.bgGradient),
-          child: SafeArea(
+        body: ambientBackdrop(
+          SafeArea(
             child: Column(
               children: [
                 Expanded(child: bodyStack),
@@ -641,47 +642,140 @@ class _HomeScreenState extends State<HomeScreen> {
       player.playSongs([...songs]..shuffle(), initialIndex: 0);
     }
 
+    Widget actionPill({
+      required String label,
+      required VoidCallback onTap,
+      Widget? leading,
+      IconData? icon,
+      Color? accentBorder,
+    }) {
+      return TactileScale(
+        scaleDown: 0.95,
+        child: TvFocusable(
+          borderRadius: 999,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: p.surface.withValues(alpha: p.isLight ? 0.85 : 0.72),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: accentBorder ?? p.border,
+                width: 0.7,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (leading != null) ...[
+                  leading,
+                  const SizedBox(width: 7),
+                ] else if (icon != null) ...[
+                  Icon(icon, size: 15, color: p.textSecondary),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    fontWeight: FontWeight.w500,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final pills = <Widget>[
+      actionPill(
+        label: 'Siaran TV',
+        leading: const PulsingLiveDot(size: 7),
+        accentBorder: const Color(0xFFEF4444).withValues(alpha: 0.35),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const TvChannelsScreen()),
+        ),
+      ),
+      actionPill(
+        icon: Icons.auto_awesome_motion_rounded,
+        label: 'Mix Harian',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const MixScreen()),
+        ),
+      ),
+      actionPill(
+        icon: Icons.library_music_rounded,
+        label: 'Impor Spotify',
+        accentBorder: RustifyPalette.spotifyGreen.withValues(alpha: 0.32),
+        onTap: () => showSpotifyImportSheet(context),
+      ),
+      actionPill(
+        icon: Icons.menu_book_rounded,
+        label: 'Murottal',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const QuranScreen()),
+        ),
+      ),
+      actionPill(
+        icon: Icons.radio_rounded,
+        label: 'Radio',
+        onTap: () {
+          final seedPool = library.recentlyPlayed
+              .where((s) => !s.id.startsWith('local_'))
+              .toList();
+          final fallbackPool = _discoverSongs
+              .where((s) => !s.id.startsWith('local_'))
+              .toList();
+          final seed = seedPool.isNotEmpty
+              ? seedPool.first
+              : (fallbackPool.isNotEmpty ? fallbackPool.first : null);
+          if (seed == null) {
+            messenger.showSnackBar(
+                const SnackBar(content: Text('Putar satu lagu dulu')));
+            return;
+          }
+          startSongRadio(seed, player, library, messenger);
+        },
+      ),
+      actionPill(
+        icon: Icons.new_releases_rounded,
+        label: 'Rilis baru',
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const NewReleasesScreen()),
+        ),
+      ),
+      actionPill(
+        icon: Icons.favorite_rounded,
+        label: 'Acak favorit',
+        onTap: () => shuffle(library.favorites, 'Belum ada favorit'),
+      ),
+      actionPill(
+        icon: Icons.offline_pin_rounded,
+        label: 'Acak offline',
+        onTap: () =>
+            shuffle(library.allOfflineSongs, 'Belum ada lagu offline'),
+      ),
+    ];
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-      child: Wrap(spacing: 8, runSpacing: 8, children: [
-        FilledButton.tonalIcon(
-          icon: const Icon(Icons.auto_awesome_motion_rounded),
-          label: const Text('Mix Harian'),
-          onPressed: () => Navigator.push(context,
-              MaterialPageRoute(builder: (_) => const MixScreen())),
+      padding: const EdgeInsets.only(top: 10),
+      child: SizedBox(
+        height: 34,
+        child: ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          scrollDirection: Axis.horizontal,
+          itemCount: pills.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (_, idx) => pills[idx],
         ),
-        FilledButton.tonalIcon(
-          icon: const Icon(Icons.new_releases_rounded),
-          label: const Text('Rilis baru'),
-          onPressed: () => Navigator.push(context,
-              MaterialPageRoute(builder: (_) => const NewReleasesScreen())),
-        ),
-        FilledButton.tonalIcon(
-          icon: const Icon(Icons.favorite_rounded),
-          label: const Text('Acak favorit'),
-          onPressed: () => shuffle(library.favorites, 'Belum ada favorit'),
-        ),
-        FilledButton.tonalIcon(
-          icon: const Icon(Icons.offline_pin_rounded),
-          label: const Text('Acak offline'),
-          onPressed: () =>
-              shuffle(library.allOfflineSongs, 'Belum ada lagu offline'),
-        ),
-        FilledButton.tonalIcon(
-          icon: const Icon(Icons.radio_rounded),
-          label: const Text('Radio terakhir'),
-          onPressed: () {
-            final recent = library.recentlyPlayed
-                .where((s) => !s.id.startsWith('local_'));
-            if (recent.isEmpty) {
-              messenger.showSnackBar(
-                  const SnackBar(content: Text('Putar satu lagu dulu')));
-              return;
-            }
-            startSongRadio(recent.first, player, library, messenger);
-          },
-        ),
-      ]),
+      ),
     );
   }
 
@@ -757,669 +851,860 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildAdaptiveNavBar(RustifyPalette p) {
-    return Container(
-      decoration: BoxDecoration(
-        color: p.navBg,
-        border: Border(
-          top: BorderSide(
-            color: p.isLight
-                ? Colors.black.withValues(alpha: 0.08)
-                : Colors.white.withValues(alpha: 0.08),
-            width: 0.7,
+    return ValueListenableBuilder<Color?>(
+      valueListenable: ArtworkPaletteService.activeColor,
+      builder: (context, artColor, _) {
+        final activeColor = artColor ?? p.accent;
+        return Container(
+          decoration: BoxDecoration(
+            color: p.navBg.withValues(alpha: p.isLight ? 0.96 : 0.94),
+            border: Border(
+              top: BorderSide(
+                color: p.border,
+                width: 0.65,
+              ),
+            ),
           ),
-        ),
-      ),
-      child: NavigationBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: p.accent.withValues(alpha: p.isLight ? 0.16 : 0.24),
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined, color: p.textSecondary),
-            selectedIcon: Icon(Icons.home_rounded, color: p.accent),
-            label: 'Beranda',
+          child: NavigationBarTheme(
+            data: NavigationBarThemeData(
+              height: 66,
+              labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                final selected = states.contains(WidgetState.selected);
+                return TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  letterSpacing: 0.1,
+                  color: selected ? p.textPrimary : p.textSecondary,
+                );
+              }),
+            ),
+            child: NavigationBar(
+              backgroundColor: Colors.transparent,
+              surfaceTintColor: Colors.transparent,
+              indicatorColor:
+                  activeColor.withValues(alpha: p.isLight ? 0.15 : 0.22),
+              selectedIndex: _tabIndex,
+              onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+              destinations: [
+                NavigationDestination(
+                  icon: Icon(Icons.home_outlined, color: p.textSecondary),
+                  selectedIcon: Icon(Icons.home_rounded, color: p.textPrimary),
+                  label: 'Beranda',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.search_rounded, color: p.textSecondary),
+                  selectedIcon: Icon(Icons.search_rounded, color: p.textPrimary),
+                  label: 'Cari',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.library_music_outlined,
+                      color: p.textSecondary),
+                  selectedIcon:
+                      Icon(Icons.library_music_rounded, color: p.textPrimary),
+                  label: 'Koleksi',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.download_for_offline_outlined,
+                      color: p.textSecondary),
+                  selectedIcon: Icon(Icons.download_for_offline_rounded,
+                      color: p.textPrimary),
+                  label: 'Offline',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.grid_view_outlined, color: p.textSecondary),
+                  selectedIcon:
+                      Icon(Icons.grid_view_rounded, color: p.textPrimary),
+                  label: 'Tools',
+                ),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.search_rounded, color: p.textSecondary),
-            selectedIcon: Icon(Icons.search_rounded, color: p.accent),
-            label: 'Cari',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.library_music_outlined, color: p.textSecondary),
-            selectedIcon: Icon(Icons.library_music_rounded, color: p.accent),
-            label: 'Koleksi',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.download_for_offline_outlined,
-                color: p.textSecondary),
-            selectedIcon:
-                Icon(Icons.download_for_offline_rounded, color: p.accent),
-            label: 'Offline',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.handyman_outlined, color: p.textSecondary),
-            selectedIcon: Icon(Icons.handyman_rounded, color: p.accent),
-            label: 'Tools',
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   // =========================================================
-  // TAB 0: BERANDA (Logo Rustify + Detect + Wrapped + Settings)
+  // TAB 0: BERANDA (Editorial Anti-AI-Slop + Live Feedback)
   // =========================================================
   Widget _buildDiscoverTab() {
     final library = context.watch<LibraryProvider>();
     final player = context.read<PlayerProvider>();
-    final eq = context.watch<EqualizerProvider>();
+    final activeSong =
+        context.select<PlayerProvider, Song?>((pl) => pl.currentSong);
+    final isPlaying = context.select<PlayerProvider, bool>((pl) => pl.isPlaying);
+    final eqEnabled =
+        context.select<EqualizerProvider, bool>((eq) => eq.eqEnabled);
     final p = context.watch<ThemeProvider>().palette;
     final recent = library.recentlyPlayed;
     final wrapped = library.wrappedSummary;
+    final width = MediaQuery.of(context).size.width;
+    final quickSource = recent.isNotEmpty ? recent : _discoverSongs;
+    final quickCount = width >= 820 ? 6 : 4;
+    final quickPicks = quickSource.take(quickCount).toList();
+    final headSongs = _discoverSongs.take(5).toList();
+    final restSongs =
+        _discoverSongs.length > 5 ? _discoverSongs.sublist(5) : const <Song>[];
 
-    return RefreshIndicator(
-      color: p.accent,
-      backgroundColor: p.surfaceElevated,
-      onRefresh: () => _loadDiscover(_selectedGenre),
-      child: CustomScrollView(
-        slivers: [
-          // Branded Header
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-              child: Row(
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(13),
-                      boxShadow: [
-                        BoxShadow(
-                          color: p.accent.withValues(alpha: 0.4),
-                          blurRadius: 14,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(13),
-                      child: Image.asset(
-                        'assets/images/logo_rustify.png',
-                        width: 42,
-                        height: 42,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Rustify',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                        Text(
+    return ValueListenableBuilder<Color?>(
+      valueListenable: ArtworkPaletteService.activeColor,
+      builder: (context, artColor, _) {
+        final liveTint = artColor ?? p.accent;
+        final streakActive = wrapped.currentStreak > 0;
+        final selectedPillBg = p.isLight ? p.textPrimary : Colors.white;
+        final selectedPillFg =
+            p.isLight ? Colors.white : const Color(0xFF0E1014);
+
+        return RefreshIndicator(
+          color: liveTint,
+          backgroundColor: p.surfaceElevated,
+          onRefresh: () => _loadDiscover(_selectedGenre),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
+            slivers: [
+              // 1. Editorial Greeting Header
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
                           _greeting(),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11.5,
-                            color: p.accent,
-                            fontWeight: FontWeight.w600,
+                            fontSize: width >= 820 ? 32 : 28,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.7,
+                            height: 1.12,
+                            color: p.textPrimary,
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                  _headerActionIcon(
-                    icon: Icons.hearing_rounded,
-                    tooltip: 'Detect Music',
-                    highlight: true,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const DetectMusicScreen()),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _headerActionIcon(
-                    icon: Icons.equalizer_rounded,
-                    tooltip: 'Equalizer',
-                    highlight: eq.eqEnabled,
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => const EqualizerScreen()),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _headerActionIcon(
-                    icon: Icons.palette_outlined,
-                    tooltip: 'Tema, Font & Storage',
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Quick Feature Cards: Detect Music + Rustify Wrapped
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TvFocusable(
-                      borderRadius: 18,
-                      onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const DetectMusicScreen()),
                       ),
-                      child: GlassSurface(
-                        borderRadius: 18,
-                        customGradient: const LinearGradient(
-                          colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
+                      const SizedBox(width: 8),
+                      _headerActionIcon(
+                        icon: Icons.graphic_eq_rounded,
+                        tooltip: 'Detect Music',
+                        highlight: isPlaying,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const DetectMusicScreen()),
                         ),
-                        padding: const EdgeInsets.all(13),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.radar_rounded,
-                                color: Colors.white, size: 24),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Detect Music',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                      ),
+                      const SizedBox(width: 6),
+                      _headerActionIcon(
+                        icon: Icons.tune_rounded,
+                        tooltip: 'Equalizer',
+                        highlight: eqEnabled,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const EqualizerScreen()),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      _headerActionIcon(
+                        icon: Icons.settings_outlined,
+                        tooltip: 'Tema, Font & Storage',
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const SettingsScreen()),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 2. Compact 2-Column Quick-Pick Tiles (Spotify / YT style)
+              if (quickPicks.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: quickPicks.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: width >= 820 ? 3 : 2,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 54,
+                      ),
+                      itemBuilder: (_, idx) {
+                        final s = quickPicks[idx];
+                        final isCurrent = activeSong?.id == s.id;
+                        return Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) => warmSongOnTouch(s),
+                          child: TactileScale(
+                            scaleDown: 0.968,
+                            child: TvFocusable(
+                              borderRadius: 10,
+                              onTap: () =>
+                                  player.playSongs(quickSource, initialIndex: idx),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 280),
+                                decoration: BoxDecoration(
+                                  color: isCurrent
+                                      ? Color.alphaBlend(
+                                          liveTint.withValues(alpha: 0.16),
+                                          p.surfaceElevated,
+                                        )
+                                      : p.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isCurrent
+                                        ? liveTint.withValues(alpha: 0.45)
+                                        : p.border,
+                                    width: isCurrent ? 1.0 : 0.7,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Row(
+                                  children: [
+                                    s.thumbnailUrl.isNotEmpty
+                                        ? CachedNetworkImage(
+                                            imageUrl: s.thumbnailUrl,
+                                            width: 54,
+                                            height: 54,
+                                            memCacheWidth: 162,
+                                            fit: BoxFit.cover,
+                                            errorWidget: (_, __, ___) =>
+                                                Container(
+                                              width: 54,
+                                              height: 54,
+                                              color: p.surface,
+                                              child: Icon(
+                                                Icons.music_note_rounded,
+                                                color: liveTint,
+                                                size: 20,
+                                              ),
+                                            ),
+                                          )
+                                        : Container(
+                                            width: 54,
+                                            height: 54,
+                                            color: p.surface,
+                                            child: Icon(
+                                              Icons.audio_file_rounded,
+                                              color: liveTint,
+                                              size: 20,
+                                            ),
+                                          ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: Text(
+                                          s.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: isCurrent
+                                                ? FontWeight.w700
+                                                : FontWeight.w600,
+                                            height: 1.18,
+                                            color: isCurrent
+                                                ? (p.isLight
+                                                    ? p.accent
+                                                    : Colors.white)
+                                                : p.textPrimary,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    'Kenali lagu sekitar',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: 10.5, color: Colors.white70),
-                                  ),
-                                ],
+                                    if (isCurrent)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(right: 10),
+                                        child: LiveEqualizerBars(
+                                          isPlaying: isPlaying,
+                                          color: liveTint,
+                                          size: 13,
+                                        ),
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
-                          ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                )
+              else if (_loadingDiscover)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: 4,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: width >= 820 ? 3 : 2,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        mainAxisExtent: 54,
+                      ),
+                      itemBuilder: (_, __) => Container(
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: p.border, width: 0.7),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
+                ),
+
+              // 3. Sleek Listening Streak / Wrapped Activity Card
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+                  child: TactileScale(
+                    scaleDown: 0.982,
                     child: TvFocusable(
-                      borderRadius: 18,
+                      borderRadius: 16,
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
                             builder: (_) => const WrappedScreen()),
                       ),
-                      child: GlassSurface(
-                        borderRadius: 18,
-                        customGradient: const LinearGradient(
-                          colors: [Color(0xFF9333EA), Color(0xFFEC4899)],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: streakActive
+                                ? const Color(0xFFFF7A2F).withValues(alpha: 0.28)
+                                : p.border,
+                            width: 0.8,
+                          ),
                         ),
-                        padding: const EdgeInsets.all(13),
                         child: Row(
                           children: [
-                            const Icon(Icons.auto_graph_rounded,
-                                color: Colors.white, size: 24),
-                            const SizedBox(width: 10),
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: streakActive
+                                    ? const Color(0xFFFF7A2F)
+                                        .withValues(alpha: 0.14)
+                                    : p.textSecondary.withValues(alpha: 0.08),
+                              ),
+                              child: Icon(
+                                Icons.local_fire_department_rounded,
+                                size: 28,
+                                color: streakActive
+                                    ? const Color(0xFFFF7A2F)
+                                    : p.textSecondary.withValues(alpha: 0.65),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    'Wrapped ${DateTime.now().year}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                    ),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.baseline,
+                                    textBaseline: TextBaseline.alphabetic,
+                                    children: [
+                                      Text(
+                                        '${wrapped.currentStreak}',
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Expanded(
+                                        child: Text(
+                                          'hari berturut-turut',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: -0.2,
+                                            color: p.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
+                                  const SizedBox(height: 2),
                                   Text(
-                                    wrapped.totalMinutes > 0
-                                        ? '${wrapped.totalMinutes} mnt diputar'
-                                        : 'Statistik musikmu',
+                                    streakActive
+                                        ? '${wrapped.totalMinutes} menit didengarkan • Lihat Wrapped'
+                                        : (wrapped.totalMinutes > 0
+                                            ? '${wrapped.totalMinutes} mnt diputar • Putar lagu hari ini untuk streak'
+                                            : 'Putar satu lagu untuk memulai streak'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                        fontSize: 10.5, color: Colors.white70),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: p.textSecondary,
+                                    ),
                                   ),
                                 ],
                               ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: p.textSecondary.withValues(alpha: 0.6),
                             ),
                           ],
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-
-          // 2x2 Quick Mood & Genre Cards
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _homeMoodCards.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: MediaQuery.of(context).size.width >= 820 ? 4 : 2,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: MediaQuery.of(context).size.width >= 820 ? 2.45 : 2.35,
                 ),
-                itemBuilder: (_, idx) {
-                  final card = _homeMoodCards[idx];
-                  final active = _selectedGenre == card.query;
-                  return TvFocusable(
-                    borderRadius: 16,
-                    onTap: () => _loadDiscover(card.query),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: card.colors.last,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: active
-                              ? Colors.white.withValues(alpha: 0.78)
-                              : Colors.white.withValues(alpha: 0.16),
-                          width: active ? 1.5 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(7),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.24),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child:
-                                Icon(card.icon, color: Colors.white, size: 19),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  card.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13.5,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                Text(
-                                  card.subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    color: Colors.white.withValues(alpha: 0.8),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
               ),
-            ),
-          ),
 
-          // Spotify Import Quick Banner
-          SliverToBoxAdapter(child: _buildQuickActions(p)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-              child: TvFocusable(
-                borderRadius: 18,
-                onTap: () => showSpotifyImportSheet(context),
-                child: GlassSurface(
-                  borderRadius: 18,
-                  borderColor:
-                      RustifyPalette.spotifyGreen.withValues(alpha: 0.4),
-                  padding: const EdgeInsets.all(14),
+              // 4. Minimalist Mood & Genre Capsule Strip
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height: 36,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _genres.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, idx) {
+                      final genre = _genres[idx];
+                      final selected = genre == _selectedGenre;
+                      return TactileScale(
+                        scaleDown: 0.95,
+                        child: TvFocusable(
+                          borderRadius: 999,
+                          onTap: () => _loadDiscover(genre),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected ? selectedPillBg : p.surfaceElevated,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: selected ? selectedPillBg : p.border,
+                                width: 0.75,
+                              ),
+                            ),
+                            child: Text(
+                              genre,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: selected ? selectedPillFg : p.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+
+              // 5. Sleek Live TV, Mix & Discovery Action Strip
+              SliverToBoxAdapter(child: _buildQuickActions(p)),
+
+              // 6. Editorial "Pilihan untuk kamu" + Circular Play Button
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                   child: Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: RustifyPalette.spotifyGreen
-                              .withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(
-                          Icons.library_music_rounded,
-                          color: RustifyPalette.spotifyGreen,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Impor Playlist Spotify',
+                              'Pilihan untuk kamu',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14.5,
+                                fontSize: 21,
                                 fontWeight: FontWeight.w700,
+                                letterSpacing: -0.45,
                                 color: p.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Tempel tautan Spotify -> otomatis cocokkan ke YouTube Music',
+                              _selectedGenre,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
                                 color: p.textSecondary,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Icon(Icons.chevron_right_rounded, color: p.accent),
+                      if (_discoverSongs.isNotEmpty)
+                        Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) =>
+                              warmSongOnTouch(_discoverSongs.first),
+                          child: TactileScale(
+                            scaleDown: 0.92,
+                            child: TvFocusable(
+                              borderRadius: 999,
+                              onTap: () => player.playSongs(_discoverSongs),
+                              child: Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: p.surfaceElevated,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: p.border,
+                                    width: 0.85,
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: p.textPrimary,
+                                  size: 22,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
               ),
-            ),
-          ),
 
-          // Recently Played or Popular Artists
-          if (recent.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                child: Text(
-                  'Baru Diputar',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: p.textPrimary),
+              if (_loadingDiscover)
+                SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, __) => _buildSkeletonTile(p),
+                    childCount: 5,
+                  ),
+                )
+              else if (_discoverError != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: GlassSurface(
+                      borderRadius: 20,
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        children: [
+                          Icon(Icons.wifi_off_rounded, size: 36, color: liveTint),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Gagal memuat daftar lagu',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            _discoverError!,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style:
+                                TextStyle(fontSize: 12, color: p.textSecondary),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            style:
+                                FilledButton.styleFrom(backgroundColor: p.accent),
+                            onPressed: () => _loadDiscover(_selectedGenre),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Coba Muat Ulang'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else
+                SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, idx) {
+                      final song = headSongs[idx];
+                      return SongTile(
+                        song: song,
+                        onTap: () =>
+                            player.playSongs(_discoverSongs, initialIndex: idx),
+                      );
+                    },
+                    childCount: headSongs.length,
+                  ),
                 ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 162,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: recent.take(10).length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
-                  itemBuilder: (_, idx) {
-                    final s = recent[idx];
-                    return Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: (_) => warmSongOnTouch(s),
-                      child: TvFocusable(
-                        borderRadius: 16,
-                        onTap: () => player.playSongs(recent, initialIndex: idx),
-                        child: SizedBox(
-                          width: 116,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(14),
-                                child: s.thumbnailUrl.isNotEmpty
-                                    ? CachedNetworkImage(
-                                        imageUrl: s.thumbnailUrl,
-                                        width: 116,
-                                        memCacheWidth: 348,
-                                        height: 116,
-                                        fit: BoxFit.cover,
-                                        errorWidget: (_, __, ___) => Container(
-                                          width: 116,
-                                          height: 116,
-                                          color: p.surfaceElevated,
-                                          child: Icon(Icons.music_note_rounded,
-                                              color: p.accent),
-                                        ),
-                                      )
-                                    : Container(
-                                        width: 116,
-                                        height: 116,
-                                        decoration: BoxDecoration(
-                                            gradient: p.brandGradient),
-                                        child: const Icon(
-                                            Icons.audio_file_rounded,
-                                            color: Colors.white,
-                                            size: 36),
-                                      ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                s.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: p.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                s.artist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: p.textSecondary,
-                                ),
-                              ),
-                            ],
+
+              // 7. "Andalan kamu" (Recently Played) or Popular Artists
+              if (recent.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Andalan kamu',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.4,
+                              color: p.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ] else ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                child: Text(
-                  'Artis Populer',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: p.textPrimary),
-                ),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _popularArtists.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (_, idx) {
-                    final artist = _popularArtists[idx];
-                    return ActionChip(
-                      avatar:
-                          Icon(Icons.person_rounded, size: 16, color: p.accent),
-                      label: Text(artist),
-                      onPressed: () => _performSearch(artist),
-                    );
-                  },
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 10)),
-          ],
-
-          // Genre Chips
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: 46,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                scrollDirection: Axis.horizontal,
-                itemCount: _genres.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, idx) {
-                  final genre = _genres[idx];
-                  final selected = genre == _selectedGenre;
-                  return ChoiceChip(
-                    label: Text(genre),
-                    selected: selected,
-                    selectedColor: p.accent,
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.white : p.textPrimary,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        Text(
+                          'Baru diputar',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    onSelected: (_) => _loadDiscover(genre),
-                  );
-                },
-              ),
-            ),
-          ),
-
-          // Section Header + Play All
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-              child: Row(
-                children: [
-                  Expanded(
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 168,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      scrollDirection: Axis.horizontal,
+                      itemCount: recent.take(10).length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 12),
+                      itemBuilder: (_, idx) {
+                        final s = recent[idx];
+                        final isCurrent = activeSong?.id == s.id;
+                        return Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) => warmSongOnTouch(s),
+                          child: TactileScale(
+                            scaleDown: 0.96,
+                            child: TvFocusable(
+                              borderRadius: 14,
+                              onTap: () =>
+                                  player.playSongs(recent, initialIndex: idx),
+                              child: SizedBox(
+                                width: 120,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Stack(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          child: s.thumbnailUrl.isNotEmpty
+                                              ? CachedNetworkImage(
+                                                  imageUrl: s.thumbnailUrl,
+                                                  width: 120,
+                                                  memCacheWidth: 360,
+                                                  height: 120,
+                                                  fit: BoxFit.cover,
+                                                  errorWidget: (_, __, ___) =>
+                                                      Container(
+                                                    width: 120,
+                                                    height: 120,
+                                                    color: p.surfaceElevated,
+                                                    child: Icon(
+                                                        Icons.music_note_rounded,
+                                                        color: liveTint),
+                                                  ),
+                                                )
+                                              : Container(
+                                                  width: 120,
+                                                  height: 120,
+                                                  decoration: BoxDecoration(
+                                                      color: p.surfaceElevated),
+                                                  child: Icon(
+                                                    Icons.audio_file_rounded,
+                                                    color: liveTint,
+                                                    size: 36,
+                                                  ),
+                                                ),
+                                        ),
+                                        if (isCurrent)
+                                          Positioned(
+                                            right: 7,
+                                            bottom: 7,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(5),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black
+                                                    .withValues(alpha: 0.72),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                              child: LiveEqualizerBars(
+                                                isPlaying: isPlaying,
+                                                color: liveTint,
+                                                size: 13,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 7),
+                                    Text(
+                                      s.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.8,
+                                        fontWeight: FontWeight.w600,
+                                        color: isCurrent
+                                            ? liveTint
+                                            : p.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      s.artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.2,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ] else ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
                     child: Text(
-                      _selectedGenre,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      'Artis populer',
                       style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
                         color: p.textPrimary,
                       ),
                     ),
                   ),
-                  if (_discoverSongs.isNotEmpty)
-                    Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: (_) =>
-                          warmSongOnTouch(_discoverSongs.first),
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(foregroundColor: p.accent),
-                        onPressed: () => player.playSongs(_discoverSongs),
-                        icon:
-                            const Icon(Icons.play_circle_fill_rounded, size: 20),
-                        label: const Text('Putar Semua'),
-                      ),
+                ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _popularArtists.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final artist = _popularArtists[idx];
+                        return TactileScale(
+                          scaleDown: 0.96,
+                          child: TvFocusable(
+                            borderRadius: 999,
+                            onTap: () => _performSearch(artist),
+                            child: Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 13),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: p.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: p.border, width: 0.75),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.person_outline_rounded,
+                                      size: 15, color: liveTint),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    artist,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: p.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
-                ],
-              ),
-            ),
-          ),
-
-          if (_loadingDiscover)
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, __) => _buildSkeletonTile(p),
-                childCount: 6,
-              ),
-            )
-          else if (_discoverError != null)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: GlassSurface(
-                  borderRadius: 20,
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      Icon(Icons.wifi_off_rounded, size: 38, color: p.accent),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Gagal memuat daftar lagu',
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _discoverError!,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: p.textSecondary),
-                      ),
-                      const SizedBox(height: 14),
-                      FilledButton.icon(
-                        style:
-                            FilledButton.styleFrom(backgroundColor: p.accent),
-                        onPressed: () => _loadDiscover(_selectedGenre),
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('Coba Muat Ulang'),
-                      ),
-                    ],
                   ),
                 ),
-              ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, idx) {
-                  final song = _discoverSongs[idx];
-                  return SongTile(
-                    song: song,
-                    onTap: () =>
-                        player.playSongs(_discoverSongs, initialIndex: idx),
-                  );
-                },
-                childCount: _discoverSongs.length,
-              ),
-            ),
-          const SliverToBoxAdapter(child: SizedBox(height: 18)),
-        ],
-      ),
+              ],
+
+              // 8. Remaining Discover Tracks
+              if (restSongs.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
+                    child: Text(
+                      'Jelajah lebih lanjut',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.35,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, idx) {
+                      final song = restSongs[idx];
+                      return SongTile(
+                        song: song,
+                        onTap: () => player.playSongs(
+                          _discoverSongs,
+                          initialIndex: idx + 5,
+                        ),
+                      );
+                    },
+                    childCount: restSongs.length,
+                  ),
+                ),
+              ],
+
+              const SliverToBoxAdapter(child: SizedBox(height: 22)),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1430,25 +1715,32 @@ class _HomeScreenState extends State<HomeScreen> {
     bool highlight = false,
   }) {
     final p = context.watch<ThemeProvider>().palette;
-    return Container(
-      decoration: BoxDecoration(
-        color: highlight
-            ? p.accent.withValues(alpha: p.isLight ? 0.14 : 0.24)
-            : p.surfaceElevated.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: highlight ? p.accent.withValues(alpha: 0.45) : p.border,
+    return TactileScale(
+      scaleDown: 0.92,
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: highlight
+              ? p.accent.withValues(alpha: p.isLight ? 0.14 : 0.22)
+              : p.surfaceElevated.withValues(alpha: 0.78),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: highlight ? p.accent.withValues(alpha: 0.45) : p.border,
+            width: 0.75,
+          ),
         ),
-      ),
-      child: IconButton(
-        visualDensity: VisualDensity.compact,
-        icon: Icon(
-          icon,
-          size: 20,
-          color: highlight ? p.accent : p.textPrimary,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            icon,
+            size: 19,
+            color: highlight ? p.accent : p.textPrimary,
+          ),
+          tooltip: tooltip,
+          onPressed: onTap,
         ),
-        tooltip: tooltip,
-        onPressed: onTap,
       ),
     );
   }
