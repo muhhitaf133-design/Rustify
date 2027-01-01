@@ -155,7 +155,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     final maxMs =
         player.duration.inMilliseconds.toDouble().clamp(1.0, double.infinity);
-    final curMs = player.position.inMilliseconds.toDouble().clamp(0.0, maxMs);
 
     final badgeLabel = isLocalDevice
         ? (song.id.startsWith('quran_') ? 'MUROTTAL' : 'AUDIO LOKAL')
@@ -645,117 +644,152 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: Colors.white,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                    ),
-                    child: Slider(
-                      value: curMs,
-                      min: 0.0,
-                      max: maxMs,
-                      onChanged: (v) =>
-                          player.seek(Duration(milliseconds: v.round())),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          _fmt(player.position),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.white60,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: player.positionListenable,
+                    builder: (_, pos, __) {
+                      final curMs =
+                          pos.inMilliseconds.toDouble().clamp(0.0, maxMs);
+                      return Column(
+                        children: [
+                          SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              activeTrackColor: Colors.white,
+                              inactiveTrackColor: Colors.white24,
+                              thumbColor: Colors.white,
+                              overlayColor: Colors.white.withValues(alpha: 0.14),
+                            ),
+                            child: Slider(
+                              value: curMs,
+                              min: 0.0,
+                              max: maxMs,
+                              onChanged: (v) =>
+                                  player.seek(Duration(milliseconds: v.round())),
+                            ),
                           ),
-                        ),
-                        Text(
-                          _fmt(player.duration),
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.white60,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  _fmt(pos),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white60,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  _fmt(player.duration),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white60,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      IconButton(
-                        icon: Icon(
-                          Icons.shuffle_rounded,
-                          color: player.shuffleEnabled
-                              ? p.accentGlow
-                              : Colors.white54,
+                      TvFocusable(
+                        borderRadius: 999,
+                        onTap: player.toggleShuffle,
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Icon(
+                            Icons.shuffle_rounded,
+                            color: player.shuffleEnabled
+                                ? p.accentGlow
+                                : Colors.white54,
+                          ),
                         ),
-                        onPressed: player.toggleShuffle,
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.skip_previous_rounded,
-                            size: 36, color: Colors.white),
-                        onPressed: player.skipToPrevious,
+                      TvFocusable(
+                        borderRadius: 999,
+                        onTap: player.skipToPrevious,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.skip_previous_rounded,
+                              size: 36, color: Colors.white),
+                        ),
                       ),
                       TactileScale(
                         scaleDown: 0.90,
-                        child: Container(
-                          width: 68,
-                          height: 68,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: p.brandGradient,
-                            boxShadow: [
-                              BoxShadow(
-                                color: p.accent.withValues(alpha: 0.35),
-                                blurRadius: 18,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.25)),
-                          ),
-                          child: IconButton(
-                            autofocus: isWideTv,
-                            icon: player.isLoading
-                                ? const SizedBox(
-                                    width: 28,
-                                    height: 28,
-                                    child: CircularProgressIndicator(
+                        child: TvFocusable(
+                          autofocus: isWideTv,
+                          borderRadius: 999,
+                          onTap: player.togglePlayPause,
+                          child: Container(
+                            width: 68,
+                            height: 68,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: p.brandGradient,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: p.accent.withValues(alpha: 0.35),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.25)),
+                            ),
+                            child: Center(
+                              child: player.isLoading
+                                  ? const SizedBox(
+                                      width: 28,
+                                      height: 28,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 3,
+                                      ),
+                                    )
+                                  : Icon(
+                                      player.isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: 38,
                                       color: Colors.white,
-                                      strokeWidth: 3,
                                     ),
-                                  )
-                                : Icon(
-                                    player.isPlaying
-                                        ? Icons.pause_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 38,
-                                    color: Colors.white,
-                                  ),
-                            onPressed: player.togglePlayPause,
+                            ),
                           ),
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.skip_next_rounded,
-                            size: 36, color: Colors.white),
-                        onPressed: player.skipToNext,
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          player.repeatMode == ah.RepeatMode.one
-                              ? Icons.repeat_one_rounded
-                              : Icons.repeat_rounded,
-                          color: player.repeatMode != ah.RepeatMode.off
-                              ? p.accentGlow
-                              : Colors.white54,
+                      TvFocusable(
+                        borderRadius: 999,
+                        onTap: player.skipToNext,
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(Icons.skip_next_rounded,
+                              size: 36, color: Colors.white),
                         ),
-                        onPressed: player.cycleRepeatMode,
+                      ),
+                      TvFocusable(
+                        borderRadius: 999,
+                        onTap: player.cycleRepeatMode,
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Icon(
+                            player.repeatMode == ah.RepeatMode.one
+                                ? Icons.repeat_one_rounded
+                                : Icons.repeat_rounded,
+                            color: player.repeatMode != ah.RepeatMode.off
+                                ? p.accentGlow
+                                : Colors.white54,
+                          ),
+                        ),
                       ),
                     ],
                   ),

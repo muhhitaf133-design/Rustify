@@ -11,6 +11,8 @@ import '../providers/theme_provider.dart';
 import '../services/epg.dart';
 import '../services/iptv.dart';
 import '../services/native_bridge.dart';
+import '../widgets/alive_effects.dart';
+import '../widgets/tv_focusable.dart';
 
 /// Pemutar Siaran TV terpadu & otomatis tanpa konfigurasi manual.
 /// Memutar langsung stream HLS (.m3u8) lewat pemutar video bawaan aplikasi,
@@ -73,6 +75,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
 ''';
 
   String _source = officialSource;
+  String _officialCategory = 'Semua';
   late List<TvChannel> _rawChannels = widget.initialChannels ?? officialChannels;
   List<TvChannel> _enrichedOfficial = officialChannels;
   Set<String> _favorites = {};
@@ -110,6 +113,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
   Timer? _digitTimer;
   Timer? _sleepTimer;
   final ScrollController _drawerScroll = ScrollController();
+  final FocusNode _playerFocusNode = FocusNode(debugLabel: 'tv_player_root');
+  final FocusScopeNode _drawerFocusScope =
+      FocusScopeNode(debugLabel: 'tv_drawer_scope');
 
   final ValueNotifier<Offset> _webCursor = ValueNotifier(const Offset(0.5, 0.5));
   final ValueNotifier<bool> _showWebCursor = ValueNotifier(false);
@@ -121,14 +127,18 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
           .toList();
       return favList.isNotEmpty ? favList : _enrichedOfficial;
     }
-    final base = _source == officialSource ? _enrichedOfficial : _rawChannels;
+    var base = _source == officialSource ? _enrichedOfficial : _rawChannels;
+    if (_source == officialSource && _officialCategory != 'Semua') {
+      base = base.where((c) => c.category == _officialCategory).toList();
+    }
     final sorted = sortChannels(base, _favorites, deadChannels);
     if (_search.trim().isEmpty) return sorted;
     final q = _search.trim().toLowerCase();
     return sorted
         .where((c) =>
             c.name.toLowerCase().contains(q) ||
-            c.group.toLowerCase().contains(q))
+            c.group.toLowerCase().contains(q) ||
+            c.category.toLowerCase().contains(q))
         .toList();
   }
 
@@ -192,7 +202,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
 
   Future<void> _preloadIndonesiaAndGuide() async {
     try {
-      final idUrl = tvSources['Indonesia'];
+      final idUrl = tvSources['Indonesia Lengkap'];
       if (idUrl != null) {
         final list = await loadChannels(idUrl);
         if (mounted && list.isNotEmpty) {
@@ -252,6 +262,8 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
     _digitTimer?.cancel();
     _sleepTimer?.cancel();
     _drawerScroll.dispose();
+    _playerFocusNode.dispose();
+    _drawerFocusScope.dispose();
     _video?.dispose();
     _webCtrl?.loadRequest(Uri.parse('about:blank'));
     _webCursor.dispose();
@@ -656,22 +668,29 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
       _cursor = _index;
     });
     _hideTimer?.cancel();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToCursor());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _drawerFocusScope.requestFocus();
+      _scrollToCursor();
+    });
   }
 
   void _closeDrawer() {
     setState(() => _drawer = false);
     _pulseOverlay(autoHide: true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _playerFocusNode.requestFocus();
+    });
   }
 
   void _scrollToCursor() {
     if (!_drawerScroll.hasClients) return;
     final view = _drawerScroll.position.viewportDimension;
     _drawerScroll.animateTo(
-      (_cursor * _rowHeight - view / 2)
+      (_cursor * _rowHeight - view * 0.42)
           .clamp(0.0, _drawerScroll.position.maxScrollExtent),
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOut,
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
     );
   }
 
@@ -685,9 +704,11 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
     final right = k == LogicalKeyboardKey.arrowRight;
     final ok = k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.enter ||
-        k == LogicalKeyboardKey.numpadEnter;
+        k == LogicalKeyboardKey.numpadEnter ||
+        k == LogicalKeyboardKey.gameButtonA;
     final menu = k == LogicalKeyboardKey.contextMenu ||
-        k == LogicalKeyboardKey.info;
+        k == LogicalKeyboardKey.info ||
+        k == LogicalKeyboardKey.guide;
 
     final digit = k.keyLabel.length == 1
         ? int.tryParse(k.keyLabel)
@@ -696,19 +717,27 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
             : null;
 
     if (_drawer) {
-      final len = _channels.length;
-      if (len > 0 && (up || dn)) {
-        setState(() => _cursor = (_cursor + (dn ? 1 : -1)) % len);
-        _scrollToCursor();
+      if (k == LogicalKeyboardKey.channelUp) {
+        _goTo(_index + 1);
         return KeyEventResult.handled;
-      } else if (ok && down && _cursor >= 0 && _cursor < len) {
-        _closeDrawer();
-        _goTo(_cursor);
+      } else if (k == LogicalKeyboardKey.channelDown) {
+        _goTo(_index - 1);
         return KeyEventResult.handled;
-      } else if (down && (right || menu)) {
+      } else if (down &&
+          (menu ||
+              k == LogicalKeyboardKey.escape ||
+              k == LogicalKeyboardKey.goBack)) {
         _closeDrawer();
+        return KeyEventResult.handled;
+      } else if (down && digit != null &&
+          FocusManager.instance.primaryFocus?.context
+                  ?.findAncestorStateOfType<EditableTextState>() ==
+              null) {
+        _closeDrawer();
+        _typeDigit(digit);
         return KeyEventResult.handled;
       }
+      // Biarkan FocusScope drawer mengatur navigasi halus antar kategori, cari, daftar siaran, & favorit.
       return KeyEventResult.ignored;
     }
 
@@ -718,15 +747,24 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
       _goTo(_index - 1);
     } else if (down && (left || menu)) {
       _openDrawer();
-    } else if (_webMode && right && down) {
-      _showWebCursor.value = !_showWebCursor.value;
+    } else if (right && down) {
+      if (_webMode) {
+        _showWebCursor.value = !_showWebCursor.value;
+      } else {
+        setState(() {
+          _showOverlay = !_showOverlay;
+          if (_showOverlay) _pulseOverlay(autoHide: true);
+        });
+      }
     } else if (_webMode && _showWebCursor.value && down && ok) {
       NativeBridge.tap(_webCursor.value.dx, _webCursor.value.dy);
     } else if (down && digit != null) {
       _typeDigit(digit);
     } else if (ok && down) {
       _digits.isEmpty ? _togglePlayPause() : _commitDigits();
-    } else if (down && k == LogicalKeyboardKey.mediaPlayPause) {
+    } else if (down &&
+        (k == LogicalKeyboardKey.mediaPlayPause ||
+            k == LogicalKeyboardKey.space)) {
       _togglePlayPause();
     } else {
       return KeyEventResult.ignored;
@@ -766,6 +804,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Focus(
+          focusNode: _playerFocusNode,
           autofocus: true,
           onKeyEvent: _onKey,
           child: Stack(
@@ -1010,9 +1049,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
                                           child: const Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              Icon(Icons.circle,
-                                                  size: 6, color: Colors.white),
-                                              SizedBox(width: 4),
+                                              PulsingLiveDot(
+                                                  color: Colors.white, size: 6),
+                                              SizedBox(width: 5),
                                               Text(
                                                 'LIVE',
                                                 style: TextStyle(
@@ -1198,257 +1237,426 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
                 Positioned.fill(
                   child: Row(
                     children: [
-                      Container(
-                        width: (MediaQuery.sizeOf(context).width * 0.84)
-                            .clamp(290.0, 380.0),
-                        decoration: BoxDecoration(
-                          color: const Color(0xF0111218),
-                          border: Border(
-                            right: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.10)),
+                      FocusScope(
+                        node: _drawerFocusScope,
+                        autofocus: true,
+                        child: Container(
+                          width: (MediaQuery.sizeOf(context).width * 0.84)
+                              .clamp(290.0, 410.0),
+                          decoration: BoxDecoration(
+                            color: const Color(0xF2101218),
+                            border: Border(
+                              right: BorderSide(
+                                  color: Colors.white.withValues(alpha: 0.10)),
+                            ),
                           ),
-                        ),
-                        child: SafeArea(
-                          right: false,
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.live_tv_rounded,
-                                        color: Color(0xFFE11D48), size: 22),
-                                    const SizedBox(width: 10),
-                                    const Expanded(
-                                      child: Text(
-                                        'Siaran TV',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: -0.3,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.close_rounded,
-                                          color: Colors.white70),
-                                      onPressed: _closeDrawer,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              // Kategori otomatis (tanpa config URL / path manual)
-                              SizedBox(
-                                height: 42,
-                                child: ListView(
-                                  scrollDirection: Axis.horizontal,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12),
-                                  children: [
-                                    for (final name in [
-                                      officialSource,
-                                      if (_favorites.isNotEmpty) 'Favorit',
-                                      ...tvSources.keys,
-                                    ])
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 6),
-                                        child: ChoiceChip(
-                                          label: Text(name,
+                          child: SafeArea(
+                            right: false,
+                            child: Column(
+                              children: [
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.live_tv_rounded,
+                                          color: Color(0xFFE11D48), size: 22),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Text(
+                                              'Siaran TV',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.3,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${list.length} saluran tersedia',
                                               style: const TextStyle(
-                                                  fontSize: 12)),
-                                          selected: _source == name,
-                                          selectedColor: p.accent,
-                                          backgroundColor:
-                                              const Color(0xFF1D1F28),
-                                          labelStyle: TextStyle(
-                                            color: _source == name
-                                                ? Colors.white
-                                                : Colors.white70,
-                                            fontWeight: _source == name
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                          ),
-                                          side: BorderSide.none,
-                                          onSelected: (_) =>
-                                              _switchSource(name),
+                                                color: Colors.white54,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                  ],
+                                      TvFocusable(
+                                        borderRadius: 999,
+                                        onTap: _closeDrawer,
+                                        child: const Padding(
+                                          padding: EdgeInsets.all(8),
+                                          child: Icon(Icons.close_rounded,
+                                              color: Colors.white70, size: 20),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                              Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                                child: TextField(
-                                  style: const TextStyle(
-                                      color: Colors.white, fontSize: 13.5),
-                                  onChanged: (v) =>
-                                      setState(() => _search = v),
-                                  decoration: InputDecoration(
-                                    isDense: true,
-                                    hintText: 'Cari nama siaran...',
-                                    hintStyle: const TextStyle(
-                                        color: Colors.white38, fontSize: 13),
-                                    prefixIcon: const Icon(
-                                        Icons.search_rounded,
-                                        color: Colors.white54,
-                                        size: 18),
-                                    filled: true,
-                                    fillColor: const Color(0xFF1B1D26),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        vertical: 9),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                      borderSide: BorderSide.none,
+                                // Sumber siaran otomatis
+                                SizedBox(
+                                  height: 36,
+                                  child: ListView(
+                                    scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    children: [
+                                      for (final name in [
+                                        officialSource,
+                                        if (_favorites.isNotEmpty) 'Favorit',
+                                        ...tvSources.keys,
+                                      ])
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(right: 6),
+                                          child: TvFocusable(
+                                            borderRadius: 999,
+                                            onTap: () => _switchSource(name),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 12),
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: _source == name
+                                                    ? p.accent
+                                                    : const Color(0xFF1B1D26),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: _source == name
+                                                      ? p.accentGlow
+                                                          .withValues(alpha: 0.6)
+                                                      : Colors.white12,
+                                                  width: 0.75,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                name,
+                                                style: TextStyle(
+                                                  color: _source == name
+                                                      ? Colors.white
+                                                      : Colors.white70,
+                                                  fontSize: 12,
+                                                  fontWeight: _source == name
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                // Sub-kategori cepat khusus Siaran Nasional
+                                if (_source == officialSource)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: SizedBox(
+                                      height: 32,
+                                      child: ListView(
+                                        scrollDirection: Axis.horizontal,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12),
+                                        children: [
+                                          for (final cat in officialCategories)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  right: 6),
+                                              child: TvFocusable(
+                                                borderRadius: 999,
+                                                onTap: () => setState(() {
+                                                  _officialCategory = cat;
+                                                  _index = 0;
+                                                  _cursor = 0;
+                                                }),
+                                                child: Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 11),
+                                                  alignment: Alignment.center,
+                                                  decoration: BoxDecoration(
+                                                    color: _officialCategory ==
+                                                            cat
+                                                        ? Colors.white
+                                                        : const Color(
+                                                            0xFF161820),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            999),
+                                                    border: Border.all(
+                                                      color: _officialCategory ==
+                                                              cat
+                                                          ? Colors.white
+                                                          : Colors.white10,
+                                                      width: 0.7,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    cat,
+                                                    style: TextStyle(
+                                                      color:
+                                                          _officialCategory ==
+                                                                  cat
+                                                              ? const Color(
+                                                                  0xFF0E1014)
+                                                              : Colors.white60,
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          _officialCategory ==
+                                                                  cat
+                                                              ? FontWeight.w700
+                                                              : FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                                  child: TextField(
+                                    style: const TextStyle(
+                                        color: Colors.white, fontSize: 13.5),
+                                    onChanged: (v) =>
+                                        setState(() => _search = v),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      hintText: 'Cari nama siaran...',
+                                      hintStyle: const TextStyle(
+                                          color: Colors.white38, fontSize: 13),
+                                      prefixIcon: const Icon(
+                                          Icons.search_rounded,
+                                          color: Colors.white54,
+                                          size: 18),
+                                      filled: true,
+                                      fillColor: const Color(0xFF1B1D26),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                              vertical: 9),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide.none,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              Expanded(
-                                child: _loadingSource
-                                    ? Center(
-                                        child: CircularProgressIndicator(
-                                            color: p.accentGlow),
-                                      )
-                                    : _sourceError != null
-                                        ? Center(
-                                            child: TextButton(
-                                              onPressed: () =>
-                                                  _switchSource(_source),
-                                              child: Text(
-                                                '$_sourceError\nKetuk untuk coba lagi',
-                                                textAlign: TextAlign.center,
-                                                style: const TextStyle(
-                                                    color: Colors.white70),
-                                              ),
-                                            ),
-                                          )
-                                        : ListView.builder(
-                                            controller: _drawerScroll,
-                                            itemExtent: _rowHeight,
-                                            itemCount: list.length,
-                                            itemBuilder: (_, i) {
-                                              final c = list[i];
-                                              final active = i == _index;
-                                              final focused = i == _cursor;
-                                              final show = _nowOn(c);
-                                              final fav = _favorites
-                                                  .contains(c.url);
-                                              return InkWell(
-                                                onTap: () {
-                                                  _closeDrawer();
-                                                  _goTo(i);
-                                                },
-                                                onLongPress: () =>
-                                                    _toggleFavorite(c),
-                                                child: Container(
-                                                  color: active
-                                                      ? p.accent.withValues(
-                                                          alpha: 0.24)
-                                                      : (focused
-                                                          ? Colors.white10
-                                                          : null),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 14,
-                                                      vertical: 6),
-                                                  child: Row(
-                                                    children: [
-                                                      SizedBox(
-                                                        width: 28,
-                                                        child: Text(
-                                                          '${i + 1}',
-                                                          style: TextStyle(
-                                                            color: active
-                                                                ? p.accentGlow
-                                                                : Colors
-                                                                    .white54,
-                                                            fontSize: 12.5,
-                                                            fontWeight:
-                                                                FontWeight.w700,
-                                                            fontFeatures: const [
-                                                              FontFeature
-                                                                  .tabularFigures()
-                                                            ],
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      Expanded(
-                                                        child: Column(
-                                                          crossAxisAlignment:
-                                                              CrossAxisAlignment
-                                                                  .start,
-                                                          mainAxisAlignment:
-                                                              MainAxisAlignment
-                                                                  .center,
-                                                          children: [
-                                                            Text(
-                                                              c.name,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: TextStyle(
-                                                                color: active
-                                                                    ? Colors
-                                                                        .white
-                                                                    : const Color(
-                                                                        0xFFEAEAF2),
-                                                                fontSize: 14,
-                                                                fontWeight: active
-                                                                    ? FontWeight
-                                                                        .w800
-                                                                    : FontWeight
-                                                                        .w600,
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                                height: 2),
-                                                            Text(
-                                                              show ?? c.group,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style:
-                                                                  const TextStyle(
-                                                                color: Colors
-                                                                    .white54,
-                                                                fontSize: 11,
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                      IconButton(
-                                                        visualDensity:
-                                                            VisualDensity
-                                                                .compact,
-                                                        icon: Icon(
-                                                          fav
-                                                              ? Icons
-                                                                  .star_rounded
-                                                              : Icons
-                                                                  .star_border_rounded,
-                                                          size: 18,
-                                                          color: fav
-                                                              ? Colors.amber
-                                                              : Colors.white24,
-                                                        ),
-                                                        onPressed: () =>
-                                                            _toggleFavorite(c),
-                                                      ),
-                                                    ],
-                                                  ),
+                                Expanded(
+                                  child: _loadingSource
+                                      ? Center(
+                                          child: CircularProgressIndicator(
+                                              color: p.accentGlow),
+                                        )
+                                      : _sourceError != null
+                                          ? Center(
+                                              child: TextButton(
+                                                onPressed: () =>
+                                                    _switchSource(_source),
+                                                child: Text(
+                                                  '$_sourceError\nKetuk untuk coba lagi',
+                                                  textAlign: TextAlign.center,
+                                                  style: const TextStyle(
+                                                      color: Colors.white70),
                                                 ),
-                                              );
-                                            },
-                                          ),
-                              ),
-                            ],
+                                              ),
+                                            )
+                                          : ListView.builder(
+                                              controller: _drawerScroll,
+                                              itemExtent: _rowHeight,
+                                              itemCount: list.length,
+                                              itemBuilder: (_, i) {
+                                                final c = list[i];
+                                                final active =
+                                                    _activeChannel?.url == c.url;
+                                                final show = _nowOn(c);
+                                                final fav = _favorites
+                                                    .contains(c.url);
+                                                return Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                          horizontal: 6,
+                                                          vertical: 2),
+                                                  child: TvFocusable(
+                                                    autofocus: active,
+                                                    borderRadius: 12,
+                                                    onTap: () {
+                                                      _closeDrawer();
+                                                      _goTo(i);
+                                                    },
+                                                    onLongPress: () =>
+                                                        _toggleFavorite(c),
+                                                    child: Container(
+                                                      decoration: BoxDecoration(
+                                                        color: active
+                                                            ? p.accent
+                                                                .withValues(
+                                                                    alpha: 0.24)
+                                                            : Colors.transparent,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(12),
+                                                        border: active
+                                                            ? Border.all(
+                                                                color: p.accent
+                                                                    .withValues(
+                                                                        alpha:
+                                                                            0.45),
+                                                                width: 0.85,
+                                                              )
+                                                            : null,
+                                                      ),
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                          horizontal: 10,
+                                                          vertical: 5),
+                                                      child: Row(
+                                                        children: [
+                                                          SizedBox(
+                                                            width: 28,
+                                                            child: active
+                                                                ? LiveEqualizerBars(
+                                                                    isPlaying:
+                                                                        true,
+                                                                    color: p
+                                                                        .accentGlow,
+                                                                    size: 14,
+                                                                  )
+                                                                : Text(
+                                                                    '${i + 1}',
+                                                                    style:
+                                                                        const TextStyle(
+                                                                      color: Colors
+                                                                          .white54,
+                                                                      fontSize:
+                                                                          12.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w700,
+                                                                      fontFeatures: [
+                                                                        FontFeature
+                                                                            .tabularFigures()
+                                                                      ],
+                                                                    ),
+                                                                  ),
+                                                          ),
+                                                          Expanded(
+                                                            child: Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment
+                                                                      .start,
+                                                              mainAxisAlignment:
+                                                                  MainAxisAlignment
+                                                                      .center,
+                                                              children: [
+                                                                Text(
+                                                                  c.name,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      TextStyle(
+                                                                    color: active
+                                                                        ? Colors
+                                                                            .white
+                                                                        : const Color(
+                                                                            0xFFEAEAF2),
+                                                                    fontSize:
+                                                                        13.8,
+                                                                    fontWeight: active
+                                                                        ? FontWeight
+                                                                            .w700
+                                                                        : FontWeight
+                                                                            .w600,
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(
+                                                                    height: 1.5),
+                                                                Text(
+                                                                  show ??
+                                                                      c.group,
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      const TextStyle(
+                                                                    color: Colors
+                                                                        .white54,
+                                                                    fontSize:
+                                                                        11,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                          TvFocusable(
+                                                            borderRadius: 999,
+                                                            onTap: () =>
+                                                                _toggleFavorite(
+                                                                    c),
+                                                            child: Padding(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .all(6),
+                                                              child: Icon(
+                                                                fav
+                                                                    ? Icons
+                                                                        .star_rounded
+                                                                    : Icons
+                                                                        .star_border_rounded,
+                                                                size: 18,
+                                                                color: fav
+                                                                    ? Colors
+                                                                        .amber
+                                                                    : Colors
+                                                                        .white24,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                ),
+                                if (_isTvMode)
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.35),
+                                      border: Border(
+                                        top: BorderSide(
+                                            color: Colors.white
+                                                .withValues(alpha: 0.08)),
+                                      ),
+                                    ),
+                                    child: const Text(
+                                      'OK Putar • Tahan OK Favorit • CH+/CH- Ganti • Back Tutup',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Colors.white54,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

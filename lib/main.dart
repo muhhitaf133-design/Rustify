@@ -30,13 +30,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   quranCacheDir = '${(await getApplicationSupportDirectory()).path}/quran';
 
-  // 1. Detect Android TV (ZTE ZXV10 B866F / Leanback) before locking screen orientation
+  // 1. Detect Android TV (ZTE ZXV10 B866F / STB v7a / Leanback) before locking screen orientation
   final isTvDevice = await NativeBridge.isAndroidTv();
 
-  if (isTvDevice) {
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 24 << 20;
-    PaintingBinding.instance.imageCache.maximumSize = 120;
-  }
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      isTvDevice ? (20 << 20) : (36 << 20);
+  PaintingBinding.instance.imageCache.maximumSize = isTvDevice ? 100 : 160;
 
   // 2. Initialize Rust bridge (loads librust_lib_ytm_player.so from Android jniLibs)
   await RustLib.init();

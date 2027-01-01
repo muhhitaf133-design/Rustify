@@ -151,12 +151,36 @@ class MainActivity : AudioServiceActivity() {
             }
     }
 
+    @Suppress("DEPRECATION")
     private fun detectAndroidTv(): Boolean {
         val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val hasTvFeature = packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
         val noTouch = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-        return isTvMode || hasLeanback || noTouch
+        if (isTvMode || hasLeanback || hasTvFeature || noTouch) return true
+
+        // Tambahan deteksi STB Android TV v7a (mis. ZTE B860H / HG680P / Amlogic ROM)
+        // yang terkadang tidak menyertakan feature leanback di firmware kustom.
+        return try {
+            val ids = android.view.InputDevice.getDeviceIds()
+            var hasDpad = false
+            var hasTouchScreen = false
+            for (id in ids) {
+                val dev = android.view.InputDevice.getDevice(id) ?: continue
+                if (!dev.isVirtual) {
+                    if ((dev.sources and android.view.InputDevice.SOURCE_DPAD) == android.view.InputDevice.SOURCE_DPAD) {
+                        hasDpad = true
+                    }
+                    if ((dev.sources and android.view.InputDevice.SOURCE_TOUCHSCREEN) == android.view.InputDevice.SOURCE_TOUCHSCREEN) {
+                        hasTouchScreen = true
+                    }
+                }
+            }
+            hasDpad && !hasTouchScreen
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun registerNetworkMonitor() {

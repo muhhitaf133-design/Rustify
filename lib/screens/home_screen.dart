@@ -10,6 +10,7 @@ import '../providers/library_provider.dart';
 import '../providers/player_provider.dart';
 import '../providers/theme_provider.dart';
 import '../services/artwork_palette.dart';
+import '../services/iptv.dart';
 import '../theme/app_theme.dart';
 import '../widgets/alive_effects.dart';
 import '../widgets/glass_surface.dart';
@@ -349,11 +350,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildTvSidebar(RustifyPalette p) {
     return Container(
-      width: 196,
+      width: 210,
       decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: 0.92),
+        color: p.surface.withValues(alpha: 0.94),
         border: Border(
-          right: BorderSide(color: p.border, width: 0.9),
+          right: BorderSide(color: p.border, width: 0.85),
         ),
       ),
       child: SafeArea(
@@ -381,7 +382,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           'Rustify',
                           style: TextStyle(
                             fontSize: 18,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.4,
                             color: p.textPrimary,
                           ),
                         ),
@@ -400,15 +402,26 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            const Divider(height: 1),
+            Divider(height: 1, color: p.border),
             const SizedBox(height: 8),
             _tvNavItem(0, Icons.home_rounded, 'Beranda', p, autofocus: true),
             _tvNavItem(1, Icons.search_rounded, 'Cari Lagu', p),
             _tvNavItem(2, Icons.library_music_rounded, 'Koleksi', p),
             _tvNavItem(3, Icons.download_for_offline_rounded, 'Offline', p),
-            _tvNavItem(4, Icons.handyman_rounded, 'Tools', p),
+            _tvNavItem(4, Icons.grid_view_rounded, 'Alat & TV', p),
             const Spacer(),
-            const Divider(height: 1),
+            Divider(height: 1, color: p.border),
+            const SizedBox(height: 4),
+            _tvShortcutItem(
+              Icons.live_tv_rounded,
+              'Siaran TV Live',
+              p,
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const TvChannelsScreen()),
+              ),
+              trailing: const PulsingLiveDot(size: 7),
+            ),
             _tvShortcutItem(
               Icons.equalizer_rounded,
               'Equalizer',
@@ -429,7 +442,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             _tvShortcutItem(
               Icons.settings_rounded,
-              'DNS & Tema',
+              'DNS, Font & TV',
               p,
               () => Navigator.push(
                 context,
@@ -455,29 +468,46 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       child: TvFocusable(
         autofocus: autofocus,
-        borderRadius: 14,
+        borderRadius: 12,
         onTap: () => setState(() => _tabIndex = idx),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            gradient: selected ? p.brandGradient : null,
+            color: selected
+                ? p.accent.withValues(alpha: p.isLight ? 0.14 : 0.20)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
+            border: selected
+                ? Border.all(
+                    color: p.accent.withValues(alpha: 0.42),
+                    width: 0.85,
+                  )
+                : null,
           ),
           child: Row(
             children: [
+              Container(
+                width: 3,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: selected ? p.accentGlow : Colors.transparent,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+              const SizedBox(width: 9),
               Icon(
                 icon,
-                size: 21,
-                color: selected ? Colors.white : p.textSecondary,
+                size: 20,
+                color: selected ? p.accentGlow : p.textSecondary,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 11),
               Expanded(
                 child: Text(
                   label,
                   style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                    color: selected ? Colors.white : p.textPrimary,
+                    fontSize: 13.8,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? p.textPrimary : p.textSecondary,
                   ),
                 ),
               ),
@@ -492,8 +522,9 @@ class _HomeScreenState extends State<HomeScreen> {
     IconData icon,
     String label,
     RustifyPalette p,
-    VoidCallback onTap,
-  ) {
+    VoidCallback onTap, {
+    Widget? trailing,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
       child: TvFocusable(
@@ -503,7 +534,7 @@ class _HomeScreenState extends State<HomeScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           child: Row(
             children: [
-              Icon(icon, size: 19, color: p.accentGlow),
+              Icon(icon, size: 18, color: p.accentGlow),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -515,6 +546,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              if (trailing != null) trailing,
             ],
           ),
         ),
@@ -591,15 +623,21 @@ class _HomeScreenState extends State<HomeScreen> {
           body: ambientBackdrop(
             Row(
               children: [
-                _buildTvSidebar(p),
+                FocusTraversalGroup(
+                  policy: WidgetOrderTraversalPolicy(),
+                  child: _buildTvSidebar(p),
+                ),
                 Expanded(
-                  child: SafeArea(
-                    left: false,
-                    child: Column(
-                      children: [
-                        Expanded(child: bodyStack),
-                        const MiniPlayer(),
-                      ],
+                  child: FocusTraversalGroup(
+                    policy: WidgetOrderTraversalPolicy(),
+                    child: SafeArea(
+                      left: false,
+                      child: Column(
+                        children: [
+                          Expanded(child: bodyStack),
+                          const MiniPlayer(),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -780,72 +818,272 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildToolsTab() {
-    final p = context.watch<ThemeProvider>().palette;
-    Widget item(IconData icon, String title, Widget Function() page) =>
-        TvFocusable(
+    final p = context.select<ThemeProvider, RustifyPalette>((t) => t.palette);
+    final width = MediaQuery.of(context).size.width;
+    final cols = width >= 820 ? 3 : 2;
+
+    Widget toolCard({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required Color badgeColor,
+      required VoidCallback onTap,
+    }) {
+      return TactileScale(
+        scaleDown: 0.96,
+        child: TvFocusable(
           borderRadius: 16,
-          onTap: () => Navigator.push(
-              context, MaterialPageRoute(builder: (_) => page())),
+          onTap: onTap,
           child: Container(
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: p.surfaceElevated,
               borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: p.border, width: 0.75),
             ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Icon(icon, color: p.accent, size: 34),
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: p.isLight ? 0.14 : 0.18),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, color: badgeColor, size: 21),
+                ),
                 const SizedBox(height: 8),
-                Text(title,
-                    style: TextStyle(
-                        color: p.textPrimary, fontWeight: FontWeight.w700)),
-              ],
-            ),
-          ),
-        );
-    return GridView.extent(
-      padding: const EdgeInsets.all(16),
-      maxCrossAxisExtent: 220,
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: 1.4,
-      children: [
-        item(Icons.menu_book_rounded, 'Murottal',
-            () => const QuranScreen()),
-        TvFocusable(
-          borderRadius: 16,
-          onTap: () => showCastPicker(context),
-          child: Container(
-            decoration: BoxDecoration(
-                color: p.surfaceElevated,
-                borderRadius: BorderRadius.circular(16)),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.cast_rounded, color: p.accent, size: 34),
-                const SizedBox(height: 8),
-                Text('Google Cast',
-                    style: TextStyle(
-                        color: p.textPrimary, fontWeight: FontWeight.w700)),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textSecondary,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
         ),
-        item(Icons.account_circle_rounded, 'Akun Spotify',
-            () => const SpotifyAccountScreen()),
-        item(Icons.link_rounded, 'Persingkat URL',
-            () => const ShortenerScreen()),
-        item(Icons.qr_code_2_rounded, 'QR Generator', () => const QrScreen()),
-        item(Icons.live_tv_rounded, 'Siaran TV',
-            () => const TvChannelsScreen()),
-        item(Icons.equalizer_rounded, 'Equalizer',
-            () => const EqualizerScreen()),
-        item(Icons.mic_rounded, 'Deteksi musik',
-            () => const DetectMusicScreen()),
-        item(Icons.auto_awesome_rounded, 'Wrapped',
-            () => const WrappedScreen()),
-        item(Icons.palette_rounded, 'Tema & warna',
-            () => const SettingsScreen()),
+      );
+    }
+
+    final cards = <Widget>[
+      toolCard(
+        icon: Icons.menu_book_rounded,
+        title: 'Murottal Al-Quran',
+        subtitle: 'Putar & simpan surah',
+        badgeColor: const Color(0xFF10B981),
+        onTap: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const QuranScreen())),
+      ),
+      toolCard(
+        icon: Icons.cast_rounded,
+        title: 'Google Cast',
+        subtitle: 'Kirim ke layar TV / speaker',
+        badgeColor: const Color(0xFF38BDF8),
+        onTap: () => showCastPicker(context),
+      ),
+      toolCard(
+        icon: Icons.graphic_eq_rounded,
+        title: 'Deteksi Musik',
+        subtitle: 'Kenali lagu di sekitar',
+        badgeColor: const Color(0xFF8B5CF6),
+        onTap: () => Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const DetectMusicScreen())),
+      ),
+      toolCard(
+        icon: Icons.tune_rounded,
+        title: 'Equalizer',
+        subtitle: 'Bass boost & preset suara',
+        badgeColor: const Color(0xFFF59E0B),
+        onTap: () => Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const EqualizerScreen())),
+      ),
+      toolCard(
+        icon: Icons.auto_awesome_rounded,
+        title: 'Rustify Wrapped',
+        subtitle: 'Statistik & streak dengar',
+        badgeColor: const Color(0xFFEC4899),
+        onTap: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const WrappedScreen())),
+      ),
+      toolCard(
+        icon: Icons.account_circle_rounded,
+        title: 'Akun Spotify',
+        subtitle: 'Impor playlist otomatis',
+        badgeColor: RustifyPalette.spotifyGreen,
+        onTap: () => Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const SpotifyAccountScreen())),
+      ),
+      toolCard(
+        icon: Icons.palette_outlined,
+        title: 'Tema, Font & TV',
+        subtitle: 'Google Sans, DNS & Backup',
+        badgeColor: p.accent,
+        onTap: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
+      ),
+      toolCard(
+        icon: Icons.link_rounded,
+        title: 'Persingkat URL',
+        subtitle: 'Buat tautan pendek cepat',
+        badgeColor: const Color(0xFF60A5FA),
+        onTap: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const ShortenerScreen())),
+      ),
+      toolCard(
+        icon: Icons.qr_code_2_rounded,
+        title: 'QR Generator',
+        subtitle: 'Buat kode QR instan',
+        badgeColor: const Color(0xFFA78BFA),
+        onTap: () => Navigator.push(
+            context, MaterialPageRoute(builder: (_) => const QrScreen())),
+      ),
+    ];
+
+    return ListView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+      children: [
+        Text(
+          'Alat & Hiburan',
+          style: TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.6,
+            color: p.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Siaran TV otomatis, audio engine, & utilitas pilihan',
+          style: TextStyle(fontSize: 12.5, color: p.textSecondary),
+        ),
+        const SizedBox(height: 14),
+        TactileScale(
+          scaleDown: 0.982,
+          child: TvFocusable(
+            borderRadius: 18,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TvChannelsScreen()),
+            ),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.surfaceElevated,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: const Color(0xFFEF4444).withValues(alpha: 0.35),
+                  width: 0.9,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.live_tv_rounded,
+                      color: Color(0xFFEF4444),
+                      size: 26,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'Siaran TV Langsung',
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const RepaintBoundary(
+                              child: PulsingLiveDot(size: 7),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${officialChannels.length} saluran nasional, berita, olahraga, religi & dunia • tanpa config',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEF4444),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      'Tonton',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: cards.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            mainAxisExtent: 118,
+          ),
+          itemBuilder: (_, idx) => cards[idx],
+        ),
       ],
     );
   }
@@ -1714,32 +1952,33 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback onTap,
     bool highlight = false,
   }) {
-    final p = context.watch<ThemeProvider>().palette;
-    return TactileScale(
-      scaleDown: 0.92,
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: highlight
-              ? p.accent.withValues(alpha: p.isLight ? 0.14 : 0.22)
-              : p.surfaceElevated.withValues(alpha: 0.78),
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: highlight ? p.accent.withValues(alpha: 0.45) : p.border,
-            width: 0.75,
+    final p = context.select<ThemeProvider, RustifyPalette>((t) => t.palette);
+    return Tooltip(
+      message: tooltip,
+      child: TactileScale(
+        scaleDown: 0.92,
+        child: TvFocusable(
+          borderRadius: 999,
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: highlight
+                  ? p.accent.withValues(alpha: p.isLight ? 0.14 : 0.22)
+                  : p.surfaceElevated.withValues(alpha: 0.78),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: highlight ? p.accent.withValues(alpha: 0.45) : p.border,
+                width: 0.75,
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: 19,
+              color: highlight ? p.accent : p.textPrimary,
+            ),
           ),
-        ),
-        child: IconButton(
-          padding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
-          icon: Icon(
-            icon,
-            size: 19,
-            color: highlight ? p.accent : p.textPrimary,
-          ),
-          tooltip: tooltip,
-          onPressed: onTap,
         ),
       ),
     );
@@ -1953,12 +2192,49 @@ class _HomeScreenState extends State<HomeScreen> {
                                     runSpacing: 8,
                                     children: history
                                         .map(
-                                          (q) => ActionChip(
-                                            avatar: const Icon(
-                                                Icons.history_rounded,
-                                                size: 16),
-                                            label: Text(q),
-                                            onPressed: () => _performSearch(q),
+                                          (q) => TactileScale(
+                                            scaleDown: 0.96,
+                                            child: TvFocusable(
+                                              borderRadius: 999,
+                                              onTap: () => _performSearch(q),
+                                              child: Container(
+                                                padding: const EdgeInsets
+                                                    .symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 8),
+                                                decoration: BoxDecoration(
+                                                  color: p.surfaceElevated,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          999),
+                                                  border: Border.all(
+                                                    color: p.border,
+                                                    width: 0.75,
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.history_rounded,
+                                                      size: 15,
+                                                      color: p.textSecondary,
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      q,
+                                                      style: TextStyle(
+                                                        fontSize: 12.5,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                        color: p.textPrimary,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         )
                                         .toList(),
@@ -1970,6 +2246,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.2,
                                     color: p.textPrimary,
                                   ),
                                 ),
@@ -1979,14 +2256,47 @@ class _HomeScreenState extends State<HomeScreen> {
                                   runSpacing: 8,
                                   children: _trendingSearches
                                       .map(
-                                        (q) => ActionChip(
-                                          avatar: Icon(
-                                            Icons.trending_up_rounded,
-                                            size: 16,
-                                            color: p.accent,
+                                        (q) => TactileScale(
+                                          scaleDown: 0.96,
+                                          child: TvFocusable(
+                                            borderRadius: 999,
+                                            onTap: () => _performSearch(q),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 8),
+                                              decoration: BoxDecoration(
+                                                color: p.surfaceElevated,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: p.border,
+                                                  width: 0.75,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.trending_up_rounded,
+                                                    size: 15,
+                                                    color: p.accent,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    q,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      color: p.textPrimary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
                                           ),
-                                          label: Text(q),
-                                          onPressed: () => _performSearch(q),
                                         ),
                                       )
                                       .toList(),
@@ -1997,6 +2307,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.2,
                                     color: p.textPrimary,
                                   ),
                                 ),
@@ -2007,64 +2318,86 @@ class _HomeScreenState extends State<HomeScreen> {
                                   itemCount: _exploreCategories.length,
                                   gridDelegate:
                                       SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: MediaQuery.of(context).size.width >= 820 ? 4 : 2,
+                                    crossAxisCount:
+                                        MediaQuery.of(context).size.width >= 820
+                                            ? 4
+                                            : 2,
                                     mainAxisSpacing: 10,
                                     crossAxisSpacing: 10,
-                                    childAspectRatio: 2.05,
+                                    mainAxisExtent: 86,
                                   ),
                                   itemBuilder: (_, idx) {
                                     final cat = _exploreCategories[idx];
-                                    return TvFocusable(
-                                      borderRadius: 16,
-                                      onTap: () => _performSearch(cat.query),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: cat.colors,
-                                          ),
-                                          borderRadius:
-                                              BorderRadius.circular(16),
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Icon(cat.icon,
-                                                color: Colors.white, size: 22),
-                                            Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  cat.title,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w800,
-                                                    fontSize: 14,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
-                                                Text(
-                                                  cat.subtitle,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: Colors.white
-                                                        .withValues(alpha: 0.8),
-                                                  ),
-                                                ),
-                                              ],
+                                    final badge = cat.colors.first;
+                                    return TactileScale(
+                                      scaleDown: 0.96,
+                                      child: TvFocusable(
+                                        borderRadius: 15,
+                                        onTap: () => _performSearch(cat.query),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: p.surfaceElevated,
+                                            borderRadius:
+                                                BorderRadius.circular(15),
+                                            border: Border.all(
+                                              color:
+                                                  badge.withValues(alpha: 0.28),
+                                              width: 0.8,
                                             ),
-                                          ],
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Container(
+                                                width: 38,
+                                                height: 38,
+                                                decoration: BoxDecoration(
+                                                  color: badge.withValues(
+                                                      alpha: p.isLight
+                                                          ? 0.14
+                                                          : 0.20),
+                                                  borderRadius:
+                                                      BorderRadius.circular(11),
+                                                ),
+                                                child: Icon(cat.icon,
+                                                    color: badge, size: 20),
+                                              ),
+                                              const SizedBox(width: 11),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Text(
+                                                      cat.title,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        fontSize: 13.5,
+                                                        color: p.textPrimary,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      cat.subtitle,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        color: p.textSecondary,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     );
@@ -2082,11 +2415,12 @@ class _HomeScreenState extends State<HomeScreen> {
   // =========================================================
   Widget _buildLibraryTab() {
     final library = context.watch<LibraryProvider>();
-    final p = context.watch<ThemeProvider>().palette;
+    final p = context.select<ThemeProvider, RustifyPalette>((t) => t.palette);
     final playlists = library.playlists;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: [
         Row(
           children: [
@@ -2094,79 +2428,91 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Text(
                 'Koleksi Kamu',
                 style: TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.6,
                   color: p.textPrimary,
                 ),
               ),
             ),
-            IconButton(
-              icon: Icon(Icons.shield_outlined, color: p.accent),
+            _headerActionIcon(
+              icon: Icons.shield_outlined,
               tooltip: 'Backup & Pengaturan Storage',
-              onPressed: () => Navigator.push(
+              onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const SettingsScreen()),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
 
         // Favorites Hero Card
-        TvFocusable(
-          borderRadius: 20,
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const PlaylistDetailScreen(
-                  title: 'Lagu Favorit',
+        TactileScale(
+          scaleDown: 0.982,
+          child: TvFocusable(
+            borderRadius: 18,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const PlaylistDetailScreen(
+                    title: 'Lagu Favorit',
+                  ),
+                ),
+              );
+            },
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: p.surfaceElevated,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: p.accent.withValues(alpha: 0.30),
+                  width: 0.85,
                 ),
               ),
-            );
-          },
-          child: GlassSurface(
-            borderRadius: 20,
-            customGradient: p.brandGradient,
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.18),
-                    borderRadius: BorderRadius.circular(14),
+              child: Row(
+                children: [
+                  Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEC4899).withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(Icons.favorite_rounded,
+                        color: Color(0xFFEC4899), size: 25),
                   ),
-                  child: const Icon(Icons.favorite_rounded,
-                      color: Colors.white, size: 28),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Lagu Favorit',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Lagu Favorit',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.25,
+                            color: p.textPrimary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${library.favorites.length} lagu disukai • tersimpan anti-hilang',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.white.withValues(alpha: 0.85),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${library.favorites.length} lagu disukai • tersimpan anti-hilang',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: p.textSecondary,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const Icon(Icons.chevron_right_rounded, color: Colors.white),
-              ],
+                  Icon(Icons.chevron_right_rounded,
+                      color: p.textSecondary.withValues(alpha: 0.7)),
+                ],
+              ),
             ),
           ),
         ),
@@ -2697,15 +3043,34 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _offlineChip(String label, int value, RustifyPalette p) {
     final selected = _offlineFilter == value;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      selectedColor: p.accent,
-      labelStyle: TextStyle(
-        color: selected ? Colors.white : p.textPrimary,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    final selBg = p.isLight ? p.textPrimary : Colors.white;
+    final selFg = p.isLight ? Colors.white : const Color(0xFF0E1014);
+    return TactileScale(
+      scaleDown: 0.95,
+      child: TvFocusable(
+        borderRadius: 999,
+        onTap: () => setState(() => _offlineFilter = value),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? selBg : p.surfaceElevated,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: selected ? selBg : p.border,
+              width: 0.75,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.8,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? selFg : p.textPrimary,
+            ),
+          ),
+        ),
       ),
-      onSelected: (_) => setState(() => _offlineFilter = value),
     );
   }
 

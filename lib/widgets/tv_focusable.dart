@@ -25,16 +25,22 @@ class TvFocusable extends StatefulWidget {
 }
 
 class _TvFocusableState extends State<TvFocusable> {
+  bool _focused = false;
+
   void _handleFocusChange(bool hasFocus) {
-    if (!hasFocus || !mounted) return;
+    if (!mounted) return;
+    if (_focused != hasFocus) {
+      setState(() => _focused = hasFocus);
+    }
+    if (!hasFocus) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      // Kotak fokus digambar oleh TvFocusOverlay; di sini cukup menggulir.
       Scrollable.ensureVisible(
         context,
-        alignment: 0.5,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+        alignment: 0.42,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOutCubic,
       );
     });
   }
@@ -49,6 +55,8 @@ class _TvFocusableState extends State<TvFocusable> {
         SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
         SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
       },
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -58,15 +66,20 @@ class _TvFocusableState extends State<TvFocusable> {
           },
         ),
       },
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: radius,
-        child: InkWell(
+      child: AnimatedScale(
+        scale: _focused ? 1.028 : 1.0,
+        duration: const Duration(milliseconds: 115),
+        curve: Curves.easeOutCubic,
+        child: Material(
+          color: Colors.transparent,
           borderRadius: radius,
-          canRequestFocus: false,
-          onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
-          child: widget.child,
+          child: InkWell(
+            borderRadius: radius,
+            canRequestFocus: false,
+            onTap: widget.onTap,
+            onLongPress: widget.onLongPress,
+            child: widget.child,
+          ),
         ),
       ),
     );

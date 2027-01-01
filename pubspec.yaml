@@ -1,7 +1,7 @@
 name: ytm_rust_player
 description: Rustify v5 - Liquid Glass & iOS Android Music Player with Rust Core, Background Download Service, Logo Splash Animation, Detect Music, Offline Local + Download Engine, Synced Lyrics, Font Astral, Anti-Loss Storage, and Rustify Wrapped.
 publish_to: 'none'
-version: 5.20.3+35
+version: 5.20.4+36
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

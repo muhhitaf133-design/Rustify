@@ -17,8 +17,8 @@ class TvFocusOverlay extends StatefulWidget {
 }
 
 class _TvFocusOverlayState extends State<TvFocusOverlay> {
-  Rect? _focusRect;
-  bool _dpadActive = false;
+  final ValueNotifier<Rect?> _rectNotifier = ValueNotifier<Rect?>(null);
+  final ValueNotifier<bool> _dpadNotifier = ValueNotifier<bool>(false);
   bool _frameScheduled = false;
   Timer? _settleTimer1;
   Timer? _settleTimer2;
@@ -37,11 +37,13 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _settleTimer1?.cancel();
     _settleTimer2?.cancel();
+    _rectNotifier.dispose();
+    _dpadNotifier.dispose();
     super.dispose();
   }
 
   bool _onHardwareKey(KeyEvent event) {
-    if (event is KeyDownEvent) {
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
       final k = event.logicalKey;
       final isNavKey = k == LogicalKeyboardKey.arrowUp ||
           k == LogicalKeyboardKey.arrowDown ||
@@ -49,12 +51,14 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
           k == LogicalKeyboardKey.arrowRight ||
           k == LogicalKeyboardKey.select ||
           k == LogicalKeyboardKey.enter ||
+          k == LogicalKeyboardKey.numpadEnter ||
+          k == LogicalKeyboardKey.gameButtonA ||
           k == LogicalKeyboardKey.tab;
       if (isNavKey) {
-        if (!_dpadActive && mounted) {
-          setState(() => _dpadActive = true);
+        if (!_dpadNotifier.value && mounted) {
+          _dpadNotifier.value = true;
         }
-        _scheduleRectUpdate(withSettle: true);
+        _scheduleRectUpdate(withSettle: event is KeyDownEvent);
       }
     }
     return false;
@@ -75,16 +79,16 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
     if (withSettle) {
       _settleTimer1?.cancel();
       _settleTimer2?.cancel();
-      _settleTimer1 = Timer(const Duration(milliseconds: 70), _updateRectNow);
-      _settleTimer2 = Timer(const Duration(milliseconds: 200), _updateRectNow);
+      _settleTimer1 = Timer(const Duration(milliseconds: 65), _updateRectNow);
+      _settleTimer2 = Timer(const Duration(milliseconds: 160), _updateRectNow);
     }
   }
 
   void _updateRectNow() {
     if (!mounted) return;
     final next = _computeFocusRect();
-    if (!_rectsClose(_focusRect, next)) {
-      setState(() => _focusRect = next);
+    if (!_rectsClose(_rectNotifier.value, next)) {
+      _rectNotifier.value = next;
     }
   }
 
@@ -103,6 +107,7 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
     final ctx = node.context;
     if (ctx == null) return null;
 
+    // Tidak menggambar kotak di seluruh layar TV Player atau saat EditText aktif tidak perlu dipaksa membesar
     final ro = ctx.findRenderObject();
     if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
 
@@ -110,9 +115,8 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
     if (size.width < 16 || size.height < 16) return null;
 
     final screen = MediaQuery.sizeOf(context);
-    // Ignore invisible full-screen FocusScope / Scaffold wrappers
-    if (size.width >= screen.width * 0.92 &&
-        size.height >= screen.height * 0.72) {
+    if (size.width >= screen.width * 0.90 &&
+        size.height >= screen.height * 0.70) {
       return null;
     }
 
@@ -120,7 +124,6 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
     final raw = topLeft & size;
     if (!raw.isFinite) return null;
 
-    // Ignore completely off-screen widgets
     if (raw.right <= 0 ||
         raw.bottom <= 0 ||
         raw.left >= screen.width ||
@@ -138,21 +141,20 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final themeProv = context.watch<ThemeProvider>();
-    final showOverlay =
-        (themeProv.isTvMode || _dpadActive) && _focusRect != null;
+    final (isTvMode, accentGlow) = context.select<ThemeProvider, (bool, Color)>(
+      (t) => (t.isTvMode, t.palette.accentGlow),
+    );
 
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) {
-        // On touch phones (not TV mode), hide D-Pad cursor when user taps screen
-        if (!themeProv.isTvMode && _dpadActive && mounted) {
-          setState(() => _dpadActive = false);
+        if (!isTvMode && _dpadNotifier.value && mounted) {
+          _dpadNotifier.value = false;
         }
       },
       child: NotificationListener<ScrollNotification>(
         onNotification: (_) {
-          if (themeProv.isTvMode || _dpadActive) {
+          if (isTvMode || _dpadNotifier.value) {
             _scheduleRectUpdate();
           }
           return false;
@@ -160,21 +162,45 @@ class _TvFocusOverlayState extends State<TvFocusOverlay> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Kotak fokus pindah tanpa menggambar ulang seluruh layar.
             RepaintBoundary(child: widget.child),
-            if (showOverlay)
-              Positioned.fromRect(
-                rect: _focusRect!,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      color: const Color(0x26FFFFFF),
-                      border: Border.all(color: Colors.white, width: 3.5),
-                    ),
-                  ),
-                ),
-              ),
+            ValueListenableBuilder<bool>(
+              valueListenable: _dpadNotifier,
+              builder: (_, dpadActive, __) {
+                if (!isTvMode && !dpadActive) return const SizedBox.shrink();
+                return ValueListenableBuilder<Rect?>(
+                  valueListenable: _rectNotifier,
+                  builder: (_, rect, __) {
+                    if (rect == null) return const SizedBox.shrink();
+                    return AnimatedPositioned.fromRect(
+                      rect: rect,
+                      duration: const Duration(milliseconds: 105),
+                      curve: Curves.easeOutCubic,
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(13),
+                              color: accentGlow.withValues(alpha: 0.10),
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 2.6,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: accentGlow.withValues(alpha: 0.45),
+                                  blurRadius: 10,
+                                  spreadRadius: 0.5,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ],
         ),
       ),

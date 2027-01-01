@@ -151,7 +151,7 @@ class SongTile extends StatelessWidget {
         lib.downloadProgress(song.id) ?? 0.0,
       ),
     );
-    final p = context.watch<ThemeProvider>().palette;
+    final p = context.select<ThemeProvider, RustifyPalette>((t) => t.palette);
 
     final isLocalDevice =
         song.id.startsWith('local_') || song.id.startsWith('quran_');
@@ -206,6 +206,7 @@ class SongTile extends StatelessWidget {
                             memCacheWidth: 156,
                             height: 52,
                             fit: BoxFit.cover,
+                            fadeInDuration: const Duration(milliseconds: 140),
                             errorWidget: (_, __, ___) =>
                                 _localThumb(p, isLocalDevice),
                           )
@@ -221,10 +222,12 @@ class SongTile extends StatelessWidget {
                       ),
                       child: Center(
                         child: isPlaying
-                            ? LiveEqualizerBars(
-                                isPlaying: true,
-                                color: Colors.white,
-                                size: 20,
+                            ? const RepaintBoundary(
+                                child: LiveEqualizerBars(
+                                  isPlaying: true,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
                               )
                             : const Icon(
                                 Icons.pause_rounded,

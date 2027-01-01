@@ -10,7 +10,8 @@ import '../services/audio_handler.dart';
 class PlayerProvider extends ChangeNotifier {
   final AppAudioHandler audioHandler;
 
-  Duration _position = Duration.zero;
+  final ValueNotifier<Duration> positionListenable =
+      ValueNotifier<Duration>(Duration.zero);
   Duration _bufferedPosition = Duration.zero;
   Duration _duration = Duration.zero;
   bool _isPlaying = false;
@@ -21,6 +22,7 @@ class PlayerProvider extends ChangeNotifier {
   List<LyricLine> _syncedLyrics = [];
   String? _plainLyrics;
   String _lyricsSource = '';
+  int _lastActiveLyricIndex = -1;
 
   Timer? _sleepTimer;
   DateTime? _sleepEndsAt;
@@ -35,8 +37,14 @@ class PlayerProvider extends ChangeNotifier {
       maxPeriod: const Duration(milliseconds: 500),
     );
     _subs.add(positions.listen((pos) {
-      _position = pos;
-      notifyListeners();
+      positionListenable.value = pos;
+      if (_syncedLyrics.isNotEmpty) {
+        final nextLyric = activeLyricIndex;
+        if (nextLyric != _lastActiveLyricIndex) {
+          _lastActiveLyricIndex = nextLyric;
+          notifyListeners();
+        }
+      }
     }));
 
     _subs.add(player.bufferedPositionStream.listen((buf) {
@@ -55,6 +63,7 @@ class PlayerProvider extends ChangeNotifier {
     }));
 
     _subs.add(audioHandler.onQueueChanged.listen((_) {
+      _lastActiveLyricIndex = -1;
       _maybeLoadLyricsForCurrent();
       unawaited(ArtworkPaletteService.syncForSong(currentSong));
       notifyListeners();
@@ -65,7 +74,7 @@ class PlayerProvider extends ChangeNotifier {
   Song? get currentSong => audioHandler.currentSong;
   List<Song> get queue => audioHandler.songQueue;
   int get currentIndex => audioHandler.currentIndex;
-  Duration get position => _position;
+  Duration get position => positionListenable.value;
   Duration get bufferedPosition => _bufferedPosition;
   Duration get duration => _duration > Duration.zero
       ? _duration
@@ -101,7 +110,7 @@ class PlayerProvider extends ChangeNotifier {
     if (_syncedLyrics.isEmpty) return -1;
     int active = -1;
     for (int i = 0; i < _syncedLyrics.length; i++) {
-      if (_position >= _syncedLyrics[i].timestamp) {
+      if (position >= _syncedLyrics[i].timestamp) {
         active = i;
       } else {
         break;
@@ -280,6 +289,7 @@ class PlayerProvider extends ChangeNotifier {
     for (final s in _subs) {
       s.cancel();
     }
+    positionListenable.dispose();
     super.dispose();
   }
 }
