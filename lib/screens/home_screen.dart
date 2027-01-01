@@ -189,6 +189,29 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Selamat Malam';
   }
 
+  static const List<(String, String)> _dailyQuotes = [
+    ('Musik mulai di mana kata-kata berhenti.', 'Hans Christian Andersen'),
+    ('Satu lagu yang tepat bisa mengubah suasana satu hari.', 'Anonim'),
+    ('Pelan-pelan saja, yang penting tetap berjalan.', 'Anonim'),
+    ('Tanpa musik, hidup terasa seperti sebuah kesalahan.', 'Friedrich Nietzsche'),
+    ('Dengarkan baik-baik; sering kali ketenangan ada di jeda antar nada.', 'Anonim'),
+    ('Hari yang berat tetap pantas ditutup dengan lagu yang lembut.', 'Anonim'),
+    ('Hal kecil yang dilakukan konsisten jauh lebih kuat dari niat besar sesaat.', 'Anonim'),
+    ('Setiap orang punya ritmenya sendiri, tidak perlu terburu-buru.', 'Anonim'),
+    ('Nada yang sederhana paling lama tinggal di ingatan.', 'Anonim'),
+    ('Istirahat juga bagian dari kemajuan.', 'Anonim'),
+    ('Biar suara yang bekerja saat pikiran sedang penuh.', 'Anonim'),
+    ('Mulai dari yang ada, lakukan dengan tenang.', 'Anonim'),
+    ('Lagu lama selalu tahu cara membawa pulang perasaan.', 'Anonim'),
+    ('Fokus pada langkah hari ini; sisanya menyusul.', 'Anonim'),
+  ];
+
+  (String, String) _todayQuote() {
+    final now = DateTime.now();
+    final dayOfYear = now.difference(DateTime(now.year, 1, 1)).inDays;
+    return _dailyQuotes[dayOfYear % _dailyQuotes.length];
+  }
+
   Future<void> _loadDiscover(String genre) async {
     setState(() {
       _selectedGenre = genre;
@@ -1206,54 +1229,88 @@ class _HomeScreenState extends State<HomeScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(18, 16, 14, 14),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _greeting(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: width >= 820 ? 32 : 28,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.7,
-                            height: 1.12,
-                            color: p.textPrimary,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _greeting(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: width >= 820 ? 32 : 28,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.7,
+                                height: 1.12,
+                                color: p.textPrimary,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 8),
+                          _headerActionIcon(
+                            icon: Icons.graphic_eq_rounded,
+                            tooltip: 'Detect Music',
+                            highlight: isPlaying,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const DetectMusicScreen()),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _headerActionIcon(
+                            icon: Icons.tune_rounded,
+                            tooltip: 'Equalizer',
+                            highlight: eqEnabled,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const EqualizerScreen()),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _headerActionIcon(
+                            icon: Icons.settings_outlined,
+                            tooltip: 'Tema, Font & Storage',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const SettingsScreen()),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      _headerActionIcon(
-                        icon: Icons.graphic_eq_rounded,
-                        tooltip: 'Detect Music',
-                        highlight: isPlaying,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const DetectMusicScreen()),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _headerActionIcon(
-                        icon: Icons.tune_rounded,
-                        tooltip: 'Equalizer',
-                        highlight: eqEnabled,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const EqualizerScreen()),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _headerActionIcon(
-                        icon: Icons.settings_outlined,
-                        tooltip: 'Tema, Font & Storage',
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const SettingsScreen()),
-                        ),
+                      const SizedBox(height: 10),
+                      Builder(
+                        builder: (_) {
+                          final q = _todayQuote();
+                          return Container(
+                            padding: const EdgeInsets.only(left: 10),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                left: BorderSide(
+                                  color: liveTint.withValues(alpha: 0.75),
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                            child: Text(
+                              '“${q.$1}” — ${q.$2}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.35,
+                                fontWeight: FontWeight.w500,
+                                fontStyle: FontStyle.italic,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
