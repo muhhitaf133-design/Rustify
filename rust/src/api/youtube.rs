@@ -3767,6 +3767,9 @@ pub async fn resolve_youtube_live_stream(
                     html_hls = Some(h);
                 }
             }
+            if trimmed.contains("/live") && !is_live && html_hls.is_none() {
+                return Ok(None);
+            }
         }
     }
 

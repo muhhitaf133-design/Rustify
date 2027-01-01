@@ -400,6 +400,7 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
     TvStreamCandidate cand,
     int gen, {
     bool forceHls = false,
+    bool hasFallback = false,
   }) async {
     if (!mounted || gen != _tuneGen) return false;
     await _disposeVideoController();
@@ -414,7 +415,9 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
     );
 
     try {
-      await ctrl.initialize().timeout(const Duration(seconds: 9));
+      await ctrl.initialize().timeout(
+            hasFallback ? const Duration(seconds: 4) : const Duration(seconds: 9),
+          );
       if (!mounted || gen != _tuneGen) {
         await ctrl.dispose();
         return false;
@@ -441,12 +444,18 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
       try {
         await ctrl.dispose();
       } catch (_) {}
-      // Jika tanpa formatHint gagal, coba sekali dengan VideoFormat.hls eksplisit
+      // Jika tanpa formatHint gagal dan belum ada fallback lain, coba sekali dengan HLS eksplisit
       if (!forceHls &&
+          !hasFallback &&
           hint == null &&
           mounted &&
           gen == _tuneGen) {
-        return _tryPlayNativeCandidate(cand, gen, forceHls: true);
+        return _tryPlayNativeCandidate(
+          cand,
+          gen,
+          forceHls: true,
+          hasFallback: hasFallback,
+        );
       }
       return false;
     }
@@ -495,12 +504,19 @@ class _TvPlayerScreenState extends State<TvPlayerScreen>
       final resolvedList = await resolveCandidateStep(raw);
       if (!mounted || gen != _tuneGen) return;
 
-      for (final cand in resolvedList) {
+      for (var j = 0; j < resolvedList.length; j++) {
+        final cand = resolvedList[j];
         if (!mounted || gen != _tuneGen) return;
+        final hasMore =
+            (j + 1 < resolvedList.length) || (i + 1 < rawCandidates.length);
 
         if (cand.kind == TvSourceKind.directMedia) {
           setState(() => _statusText = 'Memutar ${channel.name}...');
-          final ok = await _tryPlayNativeCandidate(cand, gen);
+          final ok = await _tryPlayNativeCandidate(
+            cand,
+            gen,
+            hasFallback: hasMore,
+          );
           if (ok) {
             deadChannels.remove(channel.url);
             return;

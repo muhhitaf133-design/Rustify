@@ -107,6 +107,8 @@ const List<TvChannel> officialChannels = <TvChannel>[
           'https://ott-balancer.tvri.go.id/live/eds/Nasional/hls/Nasional.m3u8'),
       TvStreamCandidate(
           'https://ott-balancer.tvri.go.id/live/eds/DKI/hls/DKI.m3u8'),
+      TvStreamCandidate('https://www.vidio.com/live/6441-tvri/embed',
+          kind: TvSourceKind.webEmbed),
       TvStreamCandidate('https://www.youtube.com/@TVRINasional/live',
           kind: TvSourceKind.youtubeLive),
     ],
@@ -121,10 +123,10 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://edge.medcom.id/live-edge/smil:metro.smil/playlist.m3u8'),
-      TvStreamCandidate('https://www.youtube.com/@metrotvnews/live',
-          kind: TvSourceKind.youtubeLive),
       TvStreamCandidate('https://www.vidio.com/live/777-metro-tv/embed',
           kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.youtube.com/@metrotvnews/live',
+          kind: TvSourceKind.youtubeLive),
     ],
     'Berita',
   ),
@@ -137,10 +139,10 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://op-group1-densxvisionhd-1.dens.tv/h/h40/01.m3u8'),
-      TvStreamCandidate('https://www.youtube.com/c/tvonenews/live',
-          kind: TvSourceKind.youtubeLive),
       TvStreamCandidate('https://www.vidio.com/live/783-tvone/embed',
           kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.youtube.com/c/tvonenews/live',
+          kind: TvSourceKind.youtubeLive),
     ],
     'Berita',
   ),
@@ -153,7 +155,9 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://lnd0t3b922.tenbytecdn.com/ta-sg1/90369cf5-6ac2-411d-b3d0-15fae10a2e2c/master.m3u8'),
-      TvStreamCandidate('https://www.vidio.com/live/7511-btv/embed',
+      TvStreamCandidate('https://www.vidio.com/live/18280-berita-satu/embed',
+          kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.vidio.com/live/6165-btv/embed',
           kind: TvSourceKind.webEmbed),
     ],
     'Berita',
@@ -167,6 +171,8 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://nusantaratv.siar.us/nusantaratv/live/playlist.m3u8'),
+      TvStreamCandidate('https://www.vidio.com/live/7432-nusantara-tv/embed',
+          kind: TvSourceKind.webEmbed),
       TvStreamCandidate('https://www.youtube.com/@NusantaraTVOfficial/live',
           kind: TvSourceKind.youtubeLive),
     ],
@@ -195,16 +201,6 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://www.cnnindonesia.com/tv/embed?smartautoplay=true',
-          kind: TvSourceKind.transmediaHtml,
-          headers: {'Referer': 'https://www.cnnindonesia.com/'}),
-      TvStreamCandidate(
-          'https://live.cnnindonesia.com/livecnn/smil:cnntv.smil/playlist.m3u8',
-          headers: {
-            'Referer': 'https://www.cnnindonesia.com/',
-            'User-Agent': _chromeUa,
-          }),
-      TvStreamCandidate(
-          'https://www.cnnindonesia.com/tv/embed?smartautoplay=true',
           kind: TvSourceKind.webEmbed,
           headers: {'Referer': 'https://www.cnnindonesia.com/'}),
     ],
@@ -219,16 +215,6 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://www.cnbcindonesia.com/embed/tv?smartautoplay=true',
-          kind: TvSourceKind.transmediaHtml,
-          headers: {'Referer': 'https://www.cnbcindonesia.com/'}),
-      TvStreamCandidate(
-          'https://live.cnbcindonesia.com/livecnbc/smil:cnbctv.smil/playlist.m3u8',
-          headers: {
-            'Referer': 'https://www.cnbcindonesia.com/',
-            'User-Agent': _chromeUa,
-          }),
-      TvStreamCandidate(
-          'https://www.cnbcindonesia.com/embed/tv?smartautoplay=true',
           kind: TvSourceKind.webEmbed,
           headers: {'Referer': 'https://www.cnbcindonesia.com/'}),
     ],
@@ -236,47 +222,39 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'Trans TV',
-    'https://20.detik.com/watch/livestreaming-transtv?smartautoplay=true',
+    'https://www.vidio.com/live/733-trans-tv/embed',
     'Hiburan Nasional HD',
-    {'Referer': 'https://20.detik.com/'},
+    {},
     'TransTV.id',
     [
-      TvStreamCandidate(
-          'https://20.detik.com/watch/livestreaming-transtv?smartautoplay=true',
-          kind: TvSourceKind.transmediaHtml,
-          headers: {'Referer': 'https://20.detik.com/'}),
-      TvStreamCandidate(
-          'https://video.detik.com/transtv/smil:transtv.smil/playlist.m3u8',
-          headers: {'Referer': 'https://20.detik.com/', 'User-Agent': _chromeUa}),
-      TvStreamCandidate(
-          'https://20.detik.com/watch/livestreaming-transtv?smartautoplay=true',
+      TvStreamCandidate('https://www.vidio.com/live/733-trans-tv/embed',
           kind: TvSourceKind.webEmbed),
+      TvStreamCandidate(
+          'https://20.detik.com/watch/livestreaming-transtv?smartautoplay=true',
+          kind: TvSourceKind.webEmbed,
+          headers: {'Referer': 'https://20.detik.com/'}),
     ],
     'Hiburan',
   ),
   TvChannel(
     'Trans7',
-    'https://20.detik.com/watch/livestreaming-trans7?smartautoplay=true',
+    'https://www.vidio.com/live/734-trans7/embed',
     'Hiburan Nasional HD',
-    {'Referer': 'https://20.detik.com/'},
+    {},
     'Trans7.id',
     [
-      TvStreamCandidate(
-          'https://20.detik.com/watch/livestreaming-trans7?smartautoplay=true',
-          kind: TvSourceKind.transmediaHtml,
-          headers: {'Referer': 'https://20.detik.com/'}),
-      TvStreamCandidate(
-          'https://video.detik.com/trans7/smil:trans7.smil/playlist.m3u8',
-          headers: {'Referer': 'https://20.detik.com/', 'User-Agent': _chromeUa}),
-      TvStreamCandidate(
-          'https://20.detik.com/watch/livestreaming-trans7?smartautoplay=true',
+      TvStreamCandidate('https://www.vidio.com/live/734-trans7/embed',
           kind: TvSourceKind.webEmbed),
+      TvStreamCandidate(
+          'https://20.detik.com/watch/livestreaming-trans7?smartautoplay=true',
+          kind: TvSourceKind.webEmbed,
+          headers: {'Referer': 'https://20.detik.com/'}),
     ],
     'Hiburan',
   ),
   TvChannel(
     'Kompas TV',
-    'https://www.youtube.com/@kompastv/live',
+    'https://www.vidio.com/live/874-kompas-tv/embed',
     'Berita Nasional HD',
     {},
     'KompasTV.id',
@@ -290,7 +268,7 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'iNews',
-    'https://www.youtube.com/@OfficialiNews/live',
+    'https://www.rctiplus.com/tv/inews',
     'Berita & Olahraga',
     {},
     'iNews.id',
@@ -332,42 +310,42 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'RCTI',
-    'https://www.rctiplus.com/tv/rcti',
+    'https://www.vidio.com/live/665-rcti/embed',
     'Hiburan Nasional',
     {},
     'RCTI.id',
     [
-      TvStreamCandidate('https://www.rctiplus.com/tv/rcti',
-          kind: TvSourceKind.webEmbed),
       TvStreamCandidate('https://www.vidio.com/live/665-rcti/embed',
+          kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.rctiplus.com/tv/rcti',
           kind: TvSourceKind.webEmbed),
     ],
     'Hiburan',
   ),
   TvChannel(
     'MNCTV',
-    'https://www.rctiplus.com/tv/mnctv',
+    'https://www.vidio.com/live/870-mnctv/embed',
     'Hiburan Nasional',
     {},
     'MNCTV.id',
     [
-      TvStreamCandidate('https://www.rctiplus.com/tv/mnctv',
-          kind: TvSourceKind.webEmbed),
       TvStreamCandidate('https://www.vidio.com/live/870-mnctv/embed',
+          kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.rctiplus.com/tv/mnctv',
           kind: TvSourceKind.webEmbed),
     ],
     'Hiburan',
   ),
   TvChannel(
     'GTV',
-    'https://www.rctiplus.com/tv/gtv',
+    'https://www.vidio.com/live/778-gtv/embed',
     'Hiburan Nasional',
     {},
     'GTV.id',
     [
-      TvStreamCandidate('https://www.rctiplus.com/tv/gtv',
-          kind: TvSourceKind.webEmbed),
       TvStreamCandidate('https://www.vidio.com/live/778-gtv/embed',
+          kind: TvSourceKind.webEmbed),
+      TvStreamCandidate('https://www.rctiplus.com/tv/gtv',
           kind: TvSourceKind.webEmbed),
     ],
     'Hiburan',
@@ -398,12 +376,12 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'MDTV (NET.)',
-    'https://www.vidio.com/live/785-net-tv/embed',
+    'https://www.vidio.com/live/875-net-tv/embed',
     'Hiburan & Gaya Hidup',
     {},
     'NET.id',
     [
-      TvStreamCandidate('https://www.vidio.com/live/785-net-tv/embed',
+      TvStreamCandidate('https://www.vidio.com/live/875-net-tv/embed',
           kind: TvSourceKind.webEmbed),
     ],
     'Hiburan',
@@ -422,12 +400,24 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'Garuda TV',
-    'https://www.vidio.com/live/15165-garuda-tv/embed',
+    'https://www.vidio.com/live/18162-garuda-tv/embed',
     'Nasional & Berita',
     {},
     'GarudaTV.id',
     [
-      TvStreamCandidate('https://www.vidio.com/live/15165-garuda-tv/embed',
+      TvStreamCandidate('https://www.vidio.com/live/18162-garuda-tv/embed',
+          kind: TvSourceKind.webEmbed),
+    ],
+    'Umum',
+  ),
+  TvChannel(
+    'Jak TV',
+    'https://www.vidio.com/live/5415-jaktv/embed',
+    'Hiburan & Informasi Jakarta',
+    {},
+    'JakTV.id',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/5415-jaktv/embed',
           kind: TvSourceKind.webEmbed),
     ],
     'Umum',
@@ -469,18 +459,6 @@ const List<TvChannel> officialChannels = <TvChannel>[
     'Berita',
   ),
   TvChannel(
-    'BN / Magna Channel',
-    'https://edge.medcom.id/live-edge/smil:bnch.smil/playlist.m3u8',
-    'Berita & Ekonomi HD',
-    {},
-    'BNChannel.id',
-    [
-      TvStreamCandidate(
-          'https://edge.medcom.id/live-edge/smil:bnch.smil/playlist.m3u8'),
-    ],
-    'Berita',
-  ),
-  TvChannel(
     'Jawa Pos TV',
     'http://122.248.43.242:1935/JAWAPOSTVJKT/_definst_/myStream/playlist.m3u8',
     'Nasional & Berita',
@@ -489,30 +467,8 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'http://122.248.43.242:1935/JAWAPOSTVJKT/_definst_/myStream/playlist.m3u8'),
-    ],
-    'Umum',
-  ),
-  TvChannel(
-    'SEA Today',
-    'https://www.youtube.com/@SEATodayNews/live',
-    'Berita Berbahasa Inggris HD',
-    {},
-    'SEAToday.id',
-    [
-      TvStreamCandidate('https://www.youtube.com/@SEATodayNews/live',
-          kind: TvSourceKind.youtubeLive),
-    ],
-    'Berita',
-  ),
-  TvChannel(
-    'RRI NET',
-    'https://www.youtube.com/@RRINETOfficial/live',
-    'Informasi & Budaya Nusantara',
-    {},
-    'RRINET.id',
-    [
-      TvStreamCandidate('https://www.youtube.com/@RRINETOfficial/live',
-          kind: TvSourceKind.youtubeLive),
+      TvStreamCandidate('https://www.vidio.com/live/9714-jawapostv/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Umum',
   ),
@@ -529,7 +485,7 @@ const List<TvChannel> officialChannels = <TvChannel>[
     'Umum',
   ),
 
-  // --- OLAHRAGA, ANAK, MUSIK & GAYA HIDUP ---
+  // --- OLAHRAGA, MUSIK & GAYA HIDUP ---
   TvChannel(
     'TVRI Sport',
     'https://ott-balancer.tvri.go.id/live/eds/SportHD/hls/SportHD.m3u8',
@@ -541,54 +497,6 @@ const List<TvChannel> officialChannels = <TvChannel>[
           'https://ott-balancer.tvri.go.id/live/eds/SportHD/hls/SportHD.m3u8'),
     ],
     'Olahraga',
-  ),
-  TvChannel(
-    'Red Bull TV',
-    'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8',
-    'Olahraga Ekstrem & Motorsport HD',
-    {},
-    'RedBullTV.at',
-    [
-      TvStreamCandidate(
-          'https://rbmn-live.akamaized.net/hls/live/590964/BoRB-AT/master.m3u8'),
-    ],
-    'Olahraga',
-  ),
-  TvChannel(
-    'Biznet Kids',
-    'http://livestream.biznetvideo.net/biznet_kids/smil:kids.smil/index.m3u8',
-    'Anak & Edukasi 1080p',
-    {},
-    'BiznetKids.id',
-    [
-      TvStreamCandidate(
-          'http://livestream.biznetvideo.net/biznet_kids/smil:kids.smil/index.m3u8'),
-    ],
-    'Hiburan',
-  ),
-  TvChannel(
-    'Biznet Lifestyle',
-    'http://livestream.biznetvideo.net/biznet_lifestyle/smil:lifestyle.smil/index.m3u8',
-    'Gaya Hidup 1080p',
-    {},
-    'BiznetLifestyle.id',
-    [
-      TvStreamCandidate(
-          'http://livestream.biznetvideo.net/biznet_lifestyle/smil:lifestyle.smil/index.m3u8'),
-    ],
-    'Hiburan',
-  ),
-  TvChannel(
-    'Biznet Adventure',
-    'http://livestream.biznetvideo.net/biznet_adventure/smil:adventure.smil/playlist.m3u8',
-    'Petualangan & Alam 1080p',
-    {},
-    'BiznetAdventure.id',
-    [
-      TvStreamCandidate(
-          'http://livestream.biznetvideo.net/biznet_adventure/smil:adventure.smil/playlist.m3u8'),
-    ],
-    'Hiburan',
   ),
   TvChannel(
     'Music Information Channel',
@@ -636,6 +544,8 @@ const List<TvChannel> officialChannels = <TvChannel>[
     [
       TvStreamCandidate(
           'https://pull.daaiplus.com/live-DAAIPLUS/live-DAAIPLUS_HD.m3u8'),
+      TvStreamCandidate('https://www.vidio.com/live/6482-daai-tv/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Religi',
   ),
@@ -674,25 +584,52 @@ const List<TvChannel> officialChannels = <TvChannel>[
     'Religi',
   ),
   TvChannel(
-    'Al-Bahjah TV',
-    'http://202.150.161.117:8000/play/AlBahjahTV',
-    'Dakwah & Kajian 1080p',
+    'Ahsan TV',
+    'https://5bf7b725107e5.streamlock.net/ahsantv/ahsantv/playlist.m3u8',
+    'Kajian Islam & Edukasi HD',
     {},
-    'AlBahjahTV.id',
+    'AhsanTV.id',
     [
-      TvStreamCandidate('http://202.150.161.117:8000/play/AlBahjahTV'),
+      TvStreamCandidate(
+          'https://5bf7b725107e5.streamlock.net/ahsantv/ahsantv/playlist.m3u8'),
+    ],
+    'Religi',
+  ),
+  TvChannel(
+    'MQTV Bandung',
+    'https://5bf7b725107e5.streamlock.net/mqtv/mqtv/playlist.m3u8',
+    'Religi & Inspirasi Keluarga',
+    {},
+    'MQTV.id',
+    [
+      TvStreamCandidate(
+          'https://5bf7b725107e5.streamlock.net/mqtv/mqtv/playlist.m3u8'),
+    ],
+    'Religi',
+  ),
+  TvChannel(
+    'Ajwa TV',
+    'https://www.vidio.com/live/7464-ajwa-tv/embed',
+    'Religi & Tayangan Islami',
+    {},
+    'AjwaTV.id',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/7464-ajwa-tv/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Religi',
   ),
   TvChannel(
     'Makkah Live (Quran TV)',
-    'https://www.youtube.com/@SaudiQuranTv/live',
+    'https://www.vidio.com/live/6852-makkah-tv/embed',
     'Siaran Langsung Masjidil Haram',
     {},
     'SaudiQuranTv.sa',
     [
       TvStreamCandidate('https://www.youtube.com/@SaudiQuranTv/live',
           kind: TvSourceKind.youtubeLive),
+      TvStreamCandidate('https://www.vidio.com/live/6852-makkah-tv/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Religi',
   ),
@@ -794,6 +731,18 @@ const List<TvChannel> officialChannels = <TvChannel>[
     'Daerah',
   ),
   TvChannel(
+    'JTV Jawa Timur',
+    'https://www.vidio.com/live/9713-jtv/embed',
+    'Daerah • Surabaya & Jatim',
+    {},
+    'JTV.id',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/9713-jtv/embed',
+          kind: TvSourceKind.webEmbed),
+    ],
+    'Daerah',
+  ),
+  TvChannel(
     'Jogja TV',
     'https://stream.jogjatv.co.id/jtvlive/stream/index.m3u8',
     'Daerah • Yogyakarta',
@@ -842,25 +791,65 @@ const List<TvChannel> officialChannels = <TvChannel>[
   ),
   TvChannel(
     'CNA Singapore',
-    'https://www.youtube.com/@channelnewsasia/live',
+    'https://www.vidio.com/live/6411-cna/embed',
     'Berita Asia HD',
     {},
     'CNA.sg',
     [
       TvStreamCandidate('https://www.youtube.com/@channelnewsasia/live',
           kind: TvSourceKind.youtubeLive),
+      TvStreamCandidate('https://www.vidio.com/live/6411-cna/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Dunia',
   ),
   TvChannel(
     'France 24 English',
-    'https://www.youtube.com/@France24_en/live',
+    'https://www.vidio.com/live/22337-france24/embed',
     'Berita Global Eropa HD',
     {},
     'France24English.fr',
     [
       TvStreamCandidate('https://www.youtube.com/@France24_en/live',
           kind: TvSourceKind.youtubeLive),
+      TvStreamCandidate('https://www.vidio.com/live/22337-france24/embed',
+          kind: TvSourceKind.webEmbed),
+    ],
+    'Dunia',
+  ),
+  TvChannel(
+    'Euronews',
+    'https://www.vidio.com/live/6412-euronews/embed',
+    'Berita Eropa & Dunia',
+    {},
+    'Euronews.eu',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/6412-euronews/embed',
+          kind: TvSourceKind.webEmbed),
+    ],
+    'Dunia',
+  ),
+  TvChannel(
+    'Arirang TV',
+    'https://www.vidio.com/live/6784-arirang/embed',
+    'Berita & Budaya Korea',
+    {},
+    'ArirangTV.kr',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/6784-arirang/embed',
+          kind: TvSourceKind.webEmbed),
+    ],
+    'Dunia',
+  ),
+  TvChannel(
+    'ABC Australia',
+    'https://www.vidio.com/live/7150-abc-australia/embed',
+    'Berita & Dokumenter Australia',
+    {},
+    'ABCAustralia.au',
+    [
+      TvStreamCandidate('https://www.vidio.com/live/7150-abc-australia/embed',
+          kind: TvSourceKind.webEmbed),
     ],
     'Dunia',
   ),

@@ -67,13 +67,14 @@ class _EqualizerScreenState extends State<EqualizerScreen> {
                       child: Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.all(10),
+                            width: 40,
+                            height: 40,
                             decoration: BoxDecoration(
-                              gradient: p.brandGradient,
-                              borderRadius: BorderRadius.circular(12),
+                              color: p.accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(11),
                             ),
-                            child: const Icon(Icons.equalizer_rounded,
-                                color: Colors.white, size: 22),
+                            child: Icon(Icons.equalizer_rounded,
+                                color: p.accent, size: 22),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
