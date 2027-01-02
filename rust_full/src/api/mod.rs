@@ -1,0 +1,10 @@
+#[path = "../../../rust/src/api/detect.rs"]
+pub mod detect;
+#[path = "../../../rust/src/api/downloader.rs"]
+pub mod downloader;
+#[path = "../../../rust/src/api/lyrics.rs"]
+pub mod lyrics;
+#[path = "../../../rust/src/api/spotify.rs"]
+pub mod spotify;
+#[path = "../../../rust/src/api/youtube.rs"]
+pub mod youtube;

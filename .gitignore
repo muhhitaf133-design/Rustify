@@ -4,7 +4,9 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 android/
+android_rust/
 rust/target/
+rust_full/target/
 *.iml
 .idea/
 .DS_Store
