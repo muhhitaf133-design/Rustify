@@ -44,6 +44,7 @@ def copy_gradle_wrapper() -> None:
         raise FileNotFoundError(
             "Flutter android/gradlew missing. Run Flutter Android scaffold first."
         )
+    RUST_ANDROID.mkdir(parents=True, exist_ok=True)
     for fname in ["gradlew", "gradlew.bat"]:
         src = FLUTTER_ANDROID / fname
         if src.exists():
