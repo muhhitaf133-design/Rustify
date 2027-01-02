@@ -227,12 +227,16 @@ mod android_jni {
                 .map_err(|e| e.to_string())?
                 .l()
                 .map_err(|e| e.to_string())?;
+            if out.is_null() {
+                return Err("Gagal menyimpan cadangan ke Download".to_string());
+            }
             let jstr: JString<'_> = out.into();
-            Ok(env
+            let s = env
                 .get_string(&jstr)
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
-                .into_owned())
+                .into_owned();
+            Ok(s)
         })
     }
 
@@ -254,11 +258,12 @@ mod android_jni {
                 return Err("File cadangan belum ditemukan di Download/Rustify".to_string());
             }
             let jstr: JString<'_> = out.into();
-            Ok(env
+            let s = env
                 .get_string(&jstr)
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
-                .into_owned())
+                .into_owned();
+            Ok(s)
         })
     }
 
@@ -278,12 +283,16 @@ mod android_jni {
                 .map_err(|e| e.to_string())?
                 .l()
                 .map_err(|e| e.to_string())?;
+            if out.is_null() {
+                return Err("Decoder mengembalikan hasil kosong".to_string());
+            }
             let jstr: JString<'_> = out.into();
-            Ok(env
+            let s = env
                 .get_string(&jstr)
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
-                .into_owned())
+                .into_owned();
+            Ok(s)
         })?;
         let v: serde_json::Value =
             serde_json::from_str(&info).map_err(|e| format!("Decode info invalid: {e}"))?;
@@ -310,12 +319,16 @@ mod android_jni {
                 .map_err(|e| e.to_string())?
                 .l()
                 .map_err(|e| e.to_string())?;
+            if out.is_null() {
+                return Err("Gagal menyimpan MP3 ke Music".to_string());
+            }
             let jstr: JString<'_> = out.into();
-            Ok(env
+            let s = env
                 .get_string(&jstr)
                 .map_err(|e| e.to_string())?
                 .to_string_lossy()
-                .into_owned())
+                .into_owned();
+            Ok(s)
         })
     }
 

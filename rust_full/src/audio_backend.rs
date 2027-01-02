@@ -92,6 +92,7 @@ mod android_impl {
     use jni::objects::{GlobalRef, JObject, JValue};
     use jni::{AttachGuard, JavaVM};
     use std::sync::mpsc::Receiver;
+    use std::time::Duration;
 
     impl AudioController {
         pub fn new_android(vm: Arc<JavaVM>, activity_raw: *mut std::ffi::c_void, repaint_cb: Arc<dyn Fn() + Send + Sync>) -> Self {
